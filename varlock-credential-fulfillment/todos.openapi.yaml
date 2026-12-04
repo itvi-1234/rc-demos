@@ -1,0 +1,34 @@
+openapi: 3.0.3
+info:
+  title: Authenticated Todos API
+  version: 1.0.0
+paths:
+  /todos/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      security:
+        - todosToken: []
+      responses:
+        '200':
+          description: Todo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, title, completed]
+                properties:
+                  id: {type: integer}
+                  title: {type: string}
+                  completed: {type: boolean}
+        '401':
+          description: Missing or invalid bearer token
+components:
+  securitySchemes:
+    todosToken:
+      type: http
+      scheme: bearer

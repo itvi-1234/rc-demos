@@ -62,6 +62,7 @@ lighter-weight experiments.
 | [`catalog/apis/`](catalog/apis/) | OpenAPI and catalog files for the Todos API, used by the adapter demos |
 | [`portable-profile/`](portable-profile/) | One generated request-logger Profile consumed by both a local development environment and the Kratix deployment path |
 | [`kratix/`](kratix/) | Kratix Promises, manifests, and scripts that fulfill the Profile on a cluster |
+| [`varlock-credential-fulfillment/`](varlock-credential-fulfillment/) | One authenticated API Profile fulfilled with an environment token and through the Varlock credential proxy |
 | [`validated-profile-handoff/`](validated-profile-handoff/) | Verifying trusted upstream validation evidence for exact Profile and extension artifacts before consumer support evaluation |
 | [`dev-container-profile/`](dev-container-profile/) | Development scaffold and acceptance contract for a build-time Profile composition demo |
 | [`cilium-policy/`](cilium-policy/) | A complete KinD, Cilium, Backstage, and microservice lab for building an RCProfile-to-CiliumNetworkPolicy adapter |
