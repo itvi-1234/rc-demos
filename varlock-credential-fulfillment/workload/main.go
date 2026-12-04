@@ -72,6 +72,11 @@ func containsCredential(data []byte) bool {
 }
 
 func demo() error {
+	interfaces, err := net.Interfaces()
+	if err != nil || len(interfaces) != 1 || interfaces[0].Flags&net.FlagLoopback == 0 {
+		return errors.New("fulfillment failure: the workload must have only a loopback interface")
+	}
+
 	proxyMode := os.Getenv("DEMO_MODE") == "varlock"
 	baseURL := os.Getenv("TODOS_API_URL")
 	token := os.Getenv("TODOS_API_TOKEN")
@@ -131,15 +136,30 @@ func demo() error {
 		for _, probe := range []struct{ method, path, host string }{
 			{"POST", "/todos/1", ""},
 			{"GET", "/admin", ""},
+			{"GET", "/todos", ""},
+			{"GET", "/todos/", ""},
+			{"GET", "/todos/1/detail", ""},
+			{"GET", "/todos/1/", ""},
+			{"GET", "/todos//1", ""},
+			{"GET", "/todos/sample", ""},
+			{"GET", "/todos/1000000000", ""},
+			{"GET", "/todos/%31", ""},
+			{"GET", "/todos/0/../1", ""},
 			{"GET", "/todos/1", "varlock.internal"},
 			{"GET", "/todos/1", "127.0.0.1:1"},
 		} {
-			if status(c, probe.method, baseURL+probe.path, probe.host, "") != http.StatusForbidden {
-				return errors.New("fulfillment failure: expected policy denial")
+			for _, credential := range []string{"", token} {
+				got := status(c, probe.method, baseURL+probe.path, probe.host, credential)
+				if got != http.StatusForbidden {
+					return fmt.Errorf("fulfillment failure: expected policy denial for %s %s, got HTTP %d", probe.method, probe.path, got)
+				}
 			}
 		}
-		if status(c, "GET", baseURL+"/todos/1?token=todos-placeholder", "", "") != http.StatusBadRequest {
-			return errors.New("fulfillment failure: unexpected substitution outside Authorization")
+
+		query := baseURL + "/todos/1?token=" + url.QueryEscape(token)
+		if status(c, "GET", query, "", "") != http.StatusBadRequest ||
+			status(c, "GET", query, "", token) != http.StatusUnprocessableEntity {
+			return errors.New("fulfillment failure: expected a literal query placeholder with or without authenticated header")
 		}
 		fmt.Println("varlock: authenticated requests; placeholder only; policy denials verified")
 	} else {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,12 +82,32 @@ func bind(contract []byte) (binding, error) {
 	type securityScheme struct {
 		Type, Scheme string
 	}
+	type valueSchema struct {
+		Type     string
+		Nullable bool
+	}
+	type response struct {
+		Description string
+		Content     map[string]struct {
+			Schema struct {
+				Type       string
+				Nullable   bool
+				Required   []string
+				Properties map[string]valueSchema
+			}
+		}
+	}
 	var api struct {
 		OpenAPI string
 		Info    struct{ Version string }
 		Paths   map[string]map[string]struct {
-			Security  []map[string][]string
-			Responses map[string]any
+			Security   []map[string][]string
+			Parameters []struct {
+				Name, In string
+				Required bool
+				Schema   valueSchema
+			}
+			Responses map[string]response
 		}
 		Components struct {
 			SecuritySchemes map[string]securityScheme `yaml:"securitySchemes"`
@@ -99,8 +120,26 @@ func bind(contract []byte) (binding, error) {
 	if api.OpenAPI != "3.0.3" || api.Info.Version != "1.0.0" || !exists ||
 		!reflect.DeepEqual(get.Security, []map[string][]string{{"todosToken": {}}}) ||
 		api.Components.SecuritySchemes["todosToken"] != (securityScheme{"http", "bearer"}) ||
-		get.Responses["200"] == nil || get.Responses["401"] == nil {
+		get.Responses["200"].Description == "" || get.Responses["401"].Description == "" {
 		return binding{}, errors.New("unsupported demand: platform API contract does not offer the requested bearer-authenticated operation")
+	}
+	if len(get.Parameters) != 1 {
+		return binding{}, errors.New("unsupported demand: Todos API must declare a required integer id path parameter")
+	}
+	id := get.Parameters[0]
+	if id.Name != "id" || id.In != "path" || !id.Required || id.Schema != (valueSchema{Type: "integer"}) {
+		return binding{}, errors.New("unsupported demand: Todos API must declare a required integer id path parameter")
+	}
+	todo := get.Responses["200"].Content["application/json"].Schema
+	if todo.Type != "object" || todo.Nullable {
+		return binding{}, errors.New("unsupported demand: Todos API must return a JSON Todo object")
+	}
+	for _, field := range []struct{ name, kind string }{
+		{"id", "integer"}, {"title", "string"}, {"completed", "boolean"},
+	} {
+		if !slices.Contains(todo.Required, field.name) || todo.Properties[field.name] != (valueSchema{Type: field.kind}) {
+			return binding{}, fmt.Errorf("unsupported demand: Todos API response must require %s as %s", field.name, field.kind)
+		}
 	}
 	return binding{Method: "GET", Path: operation, BaseURL: "TODOS_API_URL", TokenEnv: "TODOS_API_TOKEN"}, nil
 }

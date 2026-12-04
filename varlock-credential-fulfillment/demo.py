@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 PLACEHOLDER = "todos-placeholder"
+TODO_ID = r"[0-9]{1,9}"
 
 
 class FulfillmentError(Exception):
@@ -60,14 +61,20 @@ def api(tls, token):
             pass
 
         def do_GET(self):
-            match = re.fullmatch(r"/todos/([0-9]{1,9})", self.path)
+            match = re.fullmatch(rf"/todos/({TODO_ID})", self.path)
+            auth = self.headers.get("Authorization", "").encode("latin1")
+            authenticated = hmac.compare_digest(auth, b"Bearer " + token.encode())
             if self.path == f"/todos/1?token={PLACEHOLDER}":
+                # Distinguish the unchanged query alone from unchanged query
+                # plus successful header substitution. Never echo either input.
                 status, body = 400, {}
+                if authenticated:
+                    status = 422
+                elif auth:
+                    status = 401
             elif not match:
                 status, body = 404, {}
-            elif not hmac.compare_digest(
-                self.headers.get("Authorization", "").encode("latin1"), b"Bearer " + token.encode()
-            ):
+            elif not authenticated:
                 status, body = 401, {}
             else:
                 status = 200
@@ -133,8 +140,15 @@ def gateway(path, endpoint, base_url=None, tls=None):
             self.forward()
 
         def forward(self):
+            path = self.requestline.split()[1].partition("?")[0]
             if (self.headers.get_all("Host") != [urlsplit(base_url).netloc]
-                    or not self.path.startswith("/") or self.path.startswith("//")):
+                    or not re.fullmatch(r"/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*", path)):
+                self.send_error(403)
+                return
+            # The Varlock glob matches any single segment. Enforce the local
+            # API's integer ID policy before the proxy can inject a credential.
+            todo = re.fullmatch(r"/todos/([^/]+)", path)
+            if todo and not re.fullmatch(TODO_ID, todo[1]):
                 self.send_error(403)
                 return
 
@@ -193,7 +207,7 @@ def guest(mode, root, image, base_url, credential_hash, input_names, token):
     if mode == "varlock" and guest_env[token_name] != PLACEHOLDER:
         raise FulfillmentError("Varlock did not provide the expected placeholder")
     docker = [
-        "docker", "run", "--rm", "--name", container, "--network", "none",
+        "docker", "create", "--name", container, "--network", "none",
         "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--user", "65534:65534", "--pids-limit", "32", "--log-driver", "none",
         "--mount", f"type=bind,src={public},dst=/exchange,readonly",
@@ -202,13 +216,20 @@ def guest(mode, root, image, base_url, credential_hash, input_names, token):
         docker.extend(["--env", name])
     try:
         with serving(gateway(sock, endpoint, base_url, tls)):
-            result = command(docker + [image], env={**os.environ, **guest_env}, timeout=45)
+            created = command(docker + [image], env={**os.environ, **guest_env})
+            if created.returncode:
+                raise FulfillmentError(f"could not create {mode} workload")
+            network = command(["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", container])
+            if network.returncode or network.stdout.strip() != "none":
+                raise FulfillmentError("Docker workload requires network mode none")
+            result = command(["docker", "start", "--attach", container], timeout=45)
             if result.returncode:
                 diagnostics = result.stderr.strip()
                 if re.fullmatch(r"fulfillment failure: [a-zA-Z0-9 ,:-]+", diagnostics):
                     raise FulfillmentError(diagnostics.removeprefix("fulfillment failure: "))
                 raise FulfillmentError(f"{mode} Docker workload exited {result.returncode}")
     finally:
+        command(["docker", "rm", "-f", container])
         sock.unlink(missing_ok=True)
         (public / "ca.pem").unlink(missing_ok=True)
         public.rmdir()
@@ -279,7 +300,7 @@ def demo(consumer, workload, rc, profile):
                                    if re.fullmatch(r"fulfillment failure: [a-zA-Z0-9 ,:-]+", line)]
                     raise FulfillmentError(diagnostics[-1].split(": ", 1)[1] if diagnostics else
                                            f"Varlock or its workload exited {result.returncode}")
-                if upstream.responses[3:] != [200, 200, 401, 400]:
+                if upstream.responses[3:] != [200, 200, 401, 400, 422]:
                     raise FulfillmentError(f"unexpected Varlock API statuses: {upstream.responses[3:]}")
                 if snapshot.read_bytes() != profile_bytes:
                     raise FulfillmentError("Profile bytes changed during fulfillment")

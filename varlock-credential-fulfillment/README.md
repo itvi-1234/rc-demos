@@ -3,7 +3,8 @@
 A Go workload declares `GET /todos/{id}`, an OpenAPI reference, and two required
 environment inputs. The consumer checks the generated Profile with the official
 `rc` CLI, evaluates each Condition, and resolves the supported operation against
-its local [OpenAPI contract](todos.openapi.yaml). Both runs use the same
+its local [OpenAPI contract](todos.openapi.yaml), including the required integer
+path parameter and the JSON fields the client reads. Both runs use the same
 validated Profile bytes and the same workload image.
 
 On Linux with local Docker Engine, Go 1.27.4, Node 24, Python 3 and OpenSSL:
@@ -27,8 +28,10 @@ a placeholder under the same name, and substitutes it in `Authorization` on
 the HTTPS request to the API. Both modes exercise two
 authenticated reads and an upstream 401. The Varlock run also checks that the
 real token is absent from the guest environment and public mount, that an
-untrusted certificate fails, and that disallowed requests do not reach the API.
-The guest checks that it cannot open a TCP connection directly to the API.
+untrusted certificate fails, and that denied probes with and without the
+placeholder do not reach the API. The launcher inspects Docker's configured
+network mode before starting the guest. The guest verifies that loopback is
+its only interface and checks that direct TCP access to the API fails.
 
 Docker gives the workload no network, a read-only scratch filesystem, and a
 read-only mount containing only a Unix socket and public certificate. In the
@@ -36,8 +39,11 @@ baseline the socket relays TLS to the API. In the Varlock run a local TLS
 gateway accepts only the API's exact authority and sends absolute-form requests
 to Varlock's loopback proxy. Varlock checks method and path, limits substitution
 to `Authorization`, and verifies the API certificate. The gateway fixes the
-destination port because Varlock's domain rules match hostnames. The API sees
-a placeholder in a query unchanged. It rejects the query without echoing it.
+destination port because Varlock's domain rules match hostnames. It also
+checks the API's numeric ID format because `/todos/*` matches any single
+segment. The API verifies that a query placeholder arrives unchanged both
+with and without successful header substitution, then rejects the query
+without echoing it.
 
 This tests an isolated guest with one local binding. The Docker host, gateway,
 Varlock and the API are trusted. A guest can still invoke allowed operations
