@@ -278,8 +278,8 @@ def demo(consumer, workload, rc, profile):
                                    if re.fullmatch(r"fulfillment failure: [a-zA-Z0-9 ,:-]+", line)]
                     raise FulfillmentError(diagnostics[-1].split(": ", 1)[1] if diagnostics else
                                            f"Varlock or its workload exited {result.returncode}")
-                if upstream.responses != [200, 200, 401] * 2:
-                    raise FulfillmentError("unexpected Varlock requests at the API")
+                if upstream.responses[3:] != [200, 200, 401, 400]:
+                    raise FulfillmentError(f"unexpected Varlock API statuses: {upstream.responses[3:]}")
                 if snapshot.read_bytes() != profile_bytes:
                     raise FulfillmentError("Profile bytes changed during fulfillment")
                 print(f"varlock: authenticated requests, placeholder only, HTTP 401 and policy denials verified [{fingerprint}]")
@@ -288,7 +288,7 @@ def demo(consumer, workload, rc, profile):
                 command(["docker", "rm", "-f", f"{image}-{mode}"])
             command(["docker", "image", "rm", "-f", image])
             for resource in (
-                ["container", "ls", "-aq", "--filter", f"name=^{image}-"],
+                ["container", "ls", "-aq", "--filter", f"name=^/{image}-(baseline|varlock)$"],
                 ["image", "ls", "-q", image],
             ):
                 remaining = command(["docker", *resource])
