@@ -22,8 +22,9 @@ certificates and a random bearer token. Each run removes its containers, image
 tag and temporary files.
 
 The conventional baseline passes the real token as `TODOS_API_TOKEN`. Varlock
-1.25.0 supplies a placeholder under that same name and substitutes it in
-`Authorization` on the HTTPS request to the API. Both modes exercise two
+1.25.0 reads the token from its host process environment, supplies the workload
+a placeholder under the same name, and substitutes it in `Authorization` on
+the HTTPS request to the API. Both modes exercise two
 authenticated reads and an upstream 401. The Varlock run also checks that the
 real token is absent from the guest environment and public mount, that an
 untrusted certificate fails, and that disallowed requests do not reach the API.

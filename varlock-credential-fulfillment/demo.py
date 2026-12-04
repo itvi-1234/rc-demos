@@ -214,7 +214,7 @@ def guest(mode, root, image, base_url, credential_hash, input_names, token):
         public.rmdir()
 
 
-def varlock_schema(binding, token):
+def varlock_schema(binding):
     path = binding["Path"].replace("{id}", "*")
     return (
         '# @proxyConfig={egress="strict"}\n# ---\n'
@@ -222,7 +222,7 @@ def varlock_schema(binding, token):
         f'# @proxy(domain="127.0.0.1", path="{path}", method="{binding["Method"]}", '
         'substituteIn="header:authorization")\n'
         f'# @placeholder="{PLACEHOLDER}"\n'
-        f'{binding["TokenEnv"]}={token}\n'
+        f'{binding["TokenEnv"]}=\n'
     )
 
 
@@ -263,10 +263,11 @@ def demo(consumer, workload, rc, profile):
 
                 schema = root / ".env.schema"
                 schema.touch(mode=0o600)
-                schema.write_text(varlock_schema(binding, token))
+                schema.write_text(varlock_schema(binding))
                 varlock_env = {
                     "PATH": os.environ["PATH"], "HOME": str(root),
                     "NODE_EXTRA_CA_CERTS": str(leaf), "NO_PROXY": "*",
+                    binding["TokenEnv"]: token,
                 }
                 result = command([
                     HERE / "node_modules/.bin/varlock", "proxy", "run", "--new",
