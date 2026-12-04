@@ -242,7 +242,7 @@ def demo(consumer, workload, rc, profile):
         tls, leaf = api_tls(root)
         input_names = binding["BaseURL"], binding["TokenEnv"]
         credential_hash = hashlib.sha256(token.encode()).hexdigest()
-        image = root.name.lower()
+        image = "rc-varlock-" + secrets.token_hex(8)
         build = root / "build"
         build.mkdir()
         (build / "workload").write_bytes(workload.read_bytes())
