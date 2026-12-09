@@ -9,24 +9,19 @@ resource (XR) it is asked to compose:
   cache Condition, and a RuntimeConditionsFulfillment for each named Condition.
 - RedisCache: compose a Redis Deployment and Service.
 
-The Profile checks are not written again here. They come from resolver.py,
-the same code the Kratix demo runs in its Promise pipeline.
+The Profile and catalog checks are in conditions.py.
 """
 
-import copy
 import hashlib
 import re
 from typing import Any
 
 import grpc
-import yaml
 from crossplane.function import logging, request, resource, response
 from crossplane.function.proto.v1 import run_function_pb2 as fnv1
 from crossplane.function.proto.v1 import run_function_pb2_grpc as grpcv1
 
-# kratix/promises/application-release/pipeline/resolver.py. The Dockerfile
-# copies it next to this package; the tests put its folder on PYTHONPATH.
-import resolver
+from function import conditions
 
 PLATFORM_API_VERSION = "crossplane.demoteam.io/v1alpha1"
 APPLICATION_RELEASE_KIND = "ApplicationRelease"
@@ -96,12 +91,11 @@ def compose_application_release(
     """Compose an ApplicationRelease, or add a fatal result that says why not."""
     try:
         resolve_application_release(req, rsp, xr)
-    except resolver.ProfileError as exc:
+    except conditions.ProfileError as exc:
         response.fatal(rsp, f"Invalid Runtime Conditions Profile: {exc}")
-    except resolver.UnsupportedConditionError as exc:
-        reasons = "; ".join(f"{c.name} ({c.kind}): {c.reason}" for c in exc.conditions)
-        response.fatal(rsp, f"Unsupported Runtime Conditions: {reasons}")
-    except resolver.ContractError as exc:
+    except conditions.UnsupportedError as exc:
+        response.fatal(rsp, f"Unsupported Runtime Conditions: {exc}")
+    except conditions.ContractError as exc:
         response.fatal(rsp, f"API contract validation failed:\n{exc}")
     except Exception as exc:  # noqa: BLE001  # Report every other error on the XR.
         response.fatal(rsp, f"Application release resolution failed: {exc}")
@@ -167,22 +161,12 @@ def resolve_application_release(  # noqa: C901, PLR0915  # One readable walk thr
     readiness_path = spec.get("readinessPath") or "/ready"
     environment = spec.get("environment") or "dev"
 
-    # The cluster object keeps the Profile document fields at the top level.
-    document: dict[str, Any] = {"apiVersion": profile.get("apiVersion"), "kind": profile.get("kind")}
-    if "conditions" in profile:
-        document["conditions"] = copy.deepcopy(profile["conditions"])
-
-    # The resolver makes up names (api-1, cache-1, ...) for Conditions that
-    # have none. Only names written in the Profile may go in a Fulfillment, so
-    # note them first.
-    raw_conditions = document.get("conditions")
-    raw_conditions = raw_conditions if isinstance(raw_conditions, list) else []
-    explicit_names = {c["name"] for c in raw_conditions if isinstance(c, dict) and c.get("name")}
-    unnamed_count = sum(1 for c in raw_conditions if isinstance(c, dict) and not c.get("name"))
-
-    conditions = resolver.read_profile_conditions(yaml.safe_dump(document))
-    supported = resolver.evaluate_support(conditions)
-    apis = resolver.parse_catalog_apis(configmap.get("data") or {})
+    # Every Condition is checked before anything is composed.
+    bindings = conditions.plan(conditions.read_conditions(profile))
+    apis = conditions.read_catalog(configmap.get("data") or {})
+    # Conditions without a name in the Profile get a made-up one (api-1, ...)
+    # for messages. Only names written in the Profile may go in a Fulfillment.
+    unnamed_count = sum(1 for binding in bindings if not binding.condition.named)
 
     env: list[dict[str, str]] = []
     summary: dict[str, list[dict[str, Any]]] = {"apis": [], "caches": []}
@@ -198,25 +182,25 @@ def resolve_application_release(  # noqa: C901, PLR0915  # One readable walk thr
         fulfillment_names.append(doc["metadata"]["name"])
 
     # APIs: check the declared contract against the catalog, then bind the URL.
-    for item in supported:
-        if item.binding != "catalog-api":
+    for binding in bindings:
+        if binding.kind != conditions.API:
             continue
-        condition = item.condition
-        api = resolver.validate_api_condition(condition, apis)
+        condition = binding.condition
+        api = conditions.match_api(condition, apis)
         base_url = api.base_url or f"http://{api.name}.{namespace}.svc.cluster.local:{port}"
-        bound = resolver.bind_env(item.env, {"baseUrl": base_url})
+        bound = binding.env_vars({"baseUrl": base_url})
         env.extend(bound)
         summary["apis"].append(
             {
-                "condition": condition.get("name"),
+                "condition": condition.name,
                 "catalogApi": api.name,
                 "env": [var["name"] for var in bound],
                 "url": base_url,
             }
         )
-        if condition.get("name") in explicit_names:
+        if condition.named:
             add_fulfillment(
-                condition["name"],
+                condition.name,
                 {
                     "kind": "api",
                     "provider": "kubernetes",
@@ -228,10 +212,10 @@ def resolve_application_release(  # noqa: C901, PLR0915  # One readable walk thr
 
     # Caches: one RedisCache XR for each redis cache Condition.
     cache_count = 0
-    for item in supported:
-        if item.binding != "redis":
+    for binding in bindings:
+        if binding.kind != conditions.REDIS:
             continue
-        condition = item.condition
+        condition = binding.condition
         cache_count += 1
         cache_key = f"cache-{cache_count}"
         cache_name = f"{name}-cache" if cache_count == 1 else f"{name}-cache-{cache_count}"
@@ -242,14 +226,13 @@ def resolve_application_release(  # noqa: C901, PLR0915  # One readable walk thr
             "spec": {"size": "small", "imagePullPolicy": image_pull_policy},
         }
         cache_host = f"{cache_name}.{namespace}.svc.cluster.local"
-        bound = resolver.bind_env(
-            item.env,
+        bound = binding.env_vars(
             {"url": f"redis://{cache_host}:{REDIS_PORT}", "hostname": cache_host, "port": str(REDIS_PORT)},
         )
         env.extend(bound)
         summary["caches"].append(
             {
-                "condition": condition.get("name"),
+                "condition": condition.name,
                 "resource": cache_name,
                 "engine": "redis",
                 "env": [var["name"] for var in bound],
@@ -259,10 +242,10 @@ def resolve_application_release(  # noqa: C901, PLR0915  # One readable walk thr
         # ready. After that, keep it, even if the cache is not ready for a
         # while: Crossplane deletes any resource we leave out.
         observed_ready = resource.get_condition(req.observed.resources.get(cache_key), "Ready")
-        already_written = f"fulfillment-{condition.get('name')}" in req.observed.resources
-        if condition.get("name") in explicit_names and (observed_ready.status == "True" or already_written):
+        already_written = f"fulfillment-{condition.name}" in req.observed.resources
+        if condition.named and (observed_ready.status == "True" or already_written):
             add_fulfillment(
-                condition["name"],
+                condition.name,
                 {
                     "kind": REDIS_CACHE_KIND,
                     "provider": "kubernetes",
@@ -284,15 +267,10 @@ def resolve_application_release(  # noqa: C901, PLR0915  # One readable walk thr
             )
             return
 
-    deployment = resolver.workload_deployment(
+    desired["deployment"] = app_deployment(
         name, namespace, image, image_pull_policy, port, replicas, readiness_path, env
     )
-    service = resolver.workload_service(name, namespace, port)
-    for doc in (deployment, service):
-        doc["metadata"]["name"] = name
-        set_managed_by_crossplane(doc)
-    desired["deployment"] = deployment
-    desired["service"] = service
+    desired["service"] = app_service(name, namespace, port)
 
     # Everything is checked. Only now write the desired state.
     for key, doc in desired.items():
@@ -359,23 +337,72 @@ def fulfillment_name(xr_name: str, condition_name: str) -> str:
     return f"{name[: 253 - len(suffix) - 1].rstrip('-')}-{suffix}"
 
 
-def set_managed_by_crossplane(value: Any) -> None:
-    """The resolver labels objects as managed by Kratix. Here Crossplane manages them."""
-    if isinstance(value, dict):
-        if value.get(MANAGED_BY_LABEL) == "kratix":
-            value[MANAGED_BY_LABEL] = "crossplane"
-        for child in value.values():
-            set_managed_by_crossplane(child)
-    elif isinstance(value, list):
-        for child in value:
-            set_managed_by_crossplane(child)
+def app_deployment(  # noqa: PLR0913  # One argument for each field of the release.
+    name: str,
+    namespace: str,
+    image: str,
+    image_pull_policy: str,
+    port: int,
+    replicas: int,
+    readiness_path: str,
+    env: list[dict[str, str]],
+) -> dict[str, Any]:
+    """The app's Deployment, with the env vars the Profile asked for."""
+    labels = {
+        "app.kubernetes.io/name": name,
+        "app.kubernetes.io/component": "application",
+        MANAGED_BY_LABEL: "crossplane",
+    }
+    probe = {"httpGet": {"path": readiness_path, "port": "http"}}
+    return {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {"name": name, "namespace": namespace, "labels": labels},
+        "spec": {
+            "replicas": replicas,
+            "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "containers": [
+                        {
+                            "name": "app",
+                            "image": image,
+                            "imagePullPolicy": image_pull_policy,
+                            "ports": [{"name": "http", "containerPort": port}],
+                            "env": env,
+                            "readinessProbe": {**probe, "initialDelaySeconds": 3, "periodSeconds": 5},
+                            "livenessProbe": {**probe, "initialDelaySeconds": 15, "periodSeconds": 10},
+                        }
+                    ]
+                },
+            },
+        },
+    }
+
+
+def app_service(name: str, namespace: str, port: int) -> dict[str, Any]:
+    """The app's Service."""
+    return {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {"app.kubernetes.io/name": name, MANAGED_BY_LABEL: "crossplane"},
+        },
+        "spec": {
+            "selector": {"app.kubernetes.io/name": name},
+            "ports": [{"name": "http", "port": port, "targetPort": "http"}],
+        },
+    }
 
 
 # RedisCache
 
 
 def compose_redis_cache(rsp: fnv1.RunFunctionResponse, xr: dict[str, Any]) -> None:
-    """Compose a Redis Deployment and Service, like the Kratix redis Promise does."""
+    """Compose a Redis Deployment and Service."""
     metadata = xr.get("metadata") or {}
     spec = xr.get("spec") or {}
     name = metadata.get("name")
@@ -445,7 +472,7 @@ def compose_redis_cache(rsp: fnv1.RunFunctionResponse, xr: dict[str, Any]) -> No
 
 
 def resources_for_size(size: str) -> dict[str, Any]:
-    """CPU and memory for each cache size. Same table as the Kratix redis Promise."""
+    """CPU and memory for each cache size."""
     if size == "medium":
         return {
             "requests": {"cpu": "100m", "memory": "128Mi"},

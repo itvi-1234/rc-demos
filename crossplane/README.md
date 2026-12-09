@@ -18,9 +18,9 @@ Everything runs locally in KinD. You do not need a cloud account or any secrets.
 
 ## Why this matters
 
-The same Profile already drives the [Kratix demo](../docs/running-the-kratix-demo.md)
-and the [local development binder](../portable-profile/README.md). This demo shows a
-third platform can fulfill it without any change to the app or the Profile. The
+The same Profile already drives the other demos in this repository, for example the
+[local development binder](../portable-profile/README.md). This demo shows that
+Crossplane can fulfill it without any change to the app or the Profile. The
 platform team decides how each need is met (here: Redis in the cluster and a Todos API
 from a catalog). The app team only declares what the app needs.
 
@@ -97,6 +97,10 @@ Pinned versions:
 | function-auto-ready | v0.7.5 |
 | Redis | `redis:7-alpine` |
 | App images | `ghcr.io/runtimeconditions/todos-api:v0.1.0`, `ghcr.io/runtimeconditions/request-logger:v0.1.0` |
+
+Every `ghcr.io/runtimeconditions/` image reference in `crossplane/` uses the same tag.
+`load-images.sh` stops if they do not, or if the tag is `latest`. To move to a new
+release, change the tag in all of them.
 
 ## Quick start
 
@@ -184,25 +188,23 @@ Crossplane function SDK. It handles both composite types:
 It creates a Redis Deployment and Service with the same name as the XR, and writes the
 host, port and URL to `status.connection`.
 
-### Reuse of the Kratix resolver
+### Where the code is
 
-The function does not copy the Kratix logic. The image includes
-[`kratix/promises/application-release/pipeline/resolver.py`](../kratix/promises/application-release/pipeline/resolver.py)
-and the function calls it to read the Profile, check support, read the catalog, check
-API contracts, pick env vars and build the Deployment and Service. So both demos make
-the same decisions from the same Profile. Only the parts that are specific to each
-platform differ: Kratix writes files for its pipeline, and Crossplane returns desired
-resources to the composition engine.
+- [`function/function/conditions.py`](function/function/conditions.py) reads the
+  Profile and the catalog. It decides which conditions this platform supports, picks
+  the env vars for each one, and checks API contracts against the catalog.
+- [`function/function/fn.py`](function/function/fn.py) handles the gRPC call from
+  Crossplane. It asks for the Profile and the catalog, uses `conditions.py`, and returns
+  the resources to create.
 
-## How this differs from the Kratix demo
+## Things to know
 
-- **The Profile is a real cluster object.** In the Kratix demo the Profile text is
-  copied into the request. Here it is a `RuntimeConditionsProfile` in the `demo`
-  namespace, and the release only points to it by name. You can see it with
+- **The Profile is a real cluster object.** It is a `RuntimeConditionsProfile` in the
+  `demo` namespace, and the release only points to it by name. You can see it with
   `kubectl -n demo get runtimeconditionsprofile`.
-- **Errors are on the XR.** A refused release is not a failed pipeline pod. Crossplane
-  sets the `Synced` condition of the `ApplicationRelease` to `False` and puts the
-  function's message there. `kubectl describe` shows it.
+- **Errors are on the XR.** When the function refuses a release, Crossplane sets the
+  `Synced` condition of the `ApplicationRelease` to `False` and puts the function's
+  message there. `kubectl describe` shows it.
   After such an error, `status.message` and `status.resolvedConditions` still show the
   last resolution that worked. Only `Synced` carries the error. This is how Crossplane
   works: a function that fails cannot write the XR's status.
@@ -211,7 +213,7 @@ resources to the composition engine.
   `crossplane.io/poll-interval: "15s"`, so a changed Profile is used within about 15
   seconds.
 - **The cache is its own XR.** Redis is a `RedisCache` composite resource, composed by
-  the same function, the same way the Kratix demo uses a Redis Promise.
+  the same function.
 
 ## RuntimeConditionsFulfillment
 
@@ -228,7 +230,7 @@ Fulfillment is written once its `RedisCache` is ready.
 
 ## The breaking-change step
 
-[`kratix/manifests/catalog/todos-api-catalog-breaking.yaml`](../kratix/manifests/catalog/todos-api-catalog-breaking.yaml)
+[`manifests/catalog/todos-api-catalog-breaking.yaml`](manifests/catalog/todos-api-catalog-breaking.yaml)
 describes Todos API version 2.0.0, where the `completed` field is a string instead of a
 boolean. The Profile asks for version 1.0.0 with `completed: boolean`, so the contract
 no longer matches.
@@ -270,7 +272,8 @@ function image is always built locally, so it works on both architectures.
 ## CI
 
 [`.github/workflows/crossplane.yaml`](../.github/workflows/crossplane.yaml) runs on pull
-requests and pushes to `main` that touch this demo or the files it reuses. It needs no
+requests and pushes to `main` that touch this demo, the two apps, the committed
+Profile, or the Profile scripts it runs. It needs no
 secrets, so it also runs for pull requests from forks.
 
 - `function-tests` runs the function's unit tests on Python 3.12.
@@ -286,8 +289,7 @@ environment):
 
 ```sh
 pip install -r crossplane/function/requirements.txt
-PYTHONPATH=crossplane/function:kratix/promises/application-release/pipeline \
-  python -m unittest discover -s crossplane/function/tests -v
+PYTHONPATH=crossplane/function python -m unittest discover -s crossplane/function/tests -v
 ```
 
 To run the full CI flow locally (it uses its own cluster and deletes it at the end):

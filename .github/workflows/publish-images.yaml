@@ -6,7 +6,6 @@ on:
       - ".github/workflows/publish-images.yaml"
       - "kratix/**"
       - "validated-profile-handoff/kratix/**"
-      - "crossplane/**"
   push:
     tags:
       - "v*"

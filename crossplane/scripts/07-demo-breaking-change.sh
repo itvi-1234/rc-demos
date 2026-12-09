@@ -11,7 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/_lib.sh"
 
 require_command kubectl
-CATALOG_DIR="${REPO_ROOT}/kratix/manifests/catalog"
+CATALOG_DIR="${MANIFEST_DIR}/catalog"
 RELEASE="applicationrelease/request-logger-breaking"
 TIMEOUT_SECONDS="${TIMEOUT_SECONDS:-120}"
 restored=false

@@ -2,8 +2,7 @@
 
 Run from the repository root:
 
-    PYTHONPATH=crossplane/function:kratix/promises/application-release/pipeline \
-        python -m unittest discover -s crossplane/function/tests -v
+    PYTHONPATH=crossplane/function python -m unittest discover -s crossplane/function/tests -v
 """
 
 import copy
@@ -21,8 +20,9 @@ from function import fn
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PROFILE = REPO_ROOT / "artifacts" / "request-logger-http.profile.yaml"
-CATALOG = REPO_ROOT / "kratix" / "manifests" / "catalog" / "todos-api-catalog.yaml"
-BREAKING_CATALOG = REPO_ROOT / "kratix" / "manifests" / "catalog" / "todos-api-catalog-breaking.yaml"
+CATALOG_DIR = REPO_ROOT / "crossplane" / "manifests" / "catalog"
+CATALOG = CATALOG_DIR / "todos-api-catalog.yaml"
+BREAKING_CATALOG = CATALOG_DIR / "todos-api-catalog-breaking.yaml"
 
 NAMESPACE = "demo"
 EXPECTED_ENV = {

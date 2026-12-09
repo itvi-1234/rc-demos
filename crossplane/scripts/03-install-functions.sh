@@ -32,7 +32,7 @@ cleanup() {
 trap cleanup EXIT
 
 log "building function image ${FUNCTION_IMAGE}"
-docker build -q -f "${DEMO_DIR}/function/Dockerfile" -t "${FUNCTION_IMAGE}" "${REPO_ROOT}" >/dev/null
+docker build -q -t "${FUNCTION_IMAGE}" "${DEMO_DIR}/function" >/dev/null
 log "loading ${FUNCTION_IMAGE} into kind cluster ${KIND_CLUSTER_NAME}"
 kind_load_image "${FUNCTION_IMAGE}"
 

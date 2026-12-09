@@ -17,7 +17,7 @@ require_command docker
 require_command kind
 
 REGISTRY="ghcr.io/runtimeconditions"
-TAG="$("${REPO_ROOT}/kratix/scripts/image-tag.sh")"
+TAG="$(app_image_tag)"
 
 build() {
   log "building ${REGISTRY}/$1:${TAG}"

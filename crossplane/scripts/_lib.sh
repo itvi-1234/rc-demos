@@ -42,7 +42,7 @@ helm_demo() {
 }
 
 # Apply a manifest after changing every "imagePullPolicy: Always" in it to
-# IMAGE_PULL_POLICY, the same way the Kratix demo does.
+# IMAGE_PULL_POLICY.
 apply_with_pull_policy() {
   sed "s|^\( *\)imagePullPolicy: Always|\1imagePullPolicy: ${IMAGE_PULL_POLICY}|" "$1" |
     kctl apply -f -
@@ -57,22 +57,33 @@ sha256_of_stdin() {
 }
 
 # Print the function image and package tag: dev-<12 hex>. The hash covers the
-# function sources and the shared Kratix resolver, so any code change gives a
-# new tag and Crossplane installs a new package revision.
+# function sources, so any code change gives a new tag and Crossplane installs
+# a new package revision.
 function_tag() {
   local file
   local hash
   hash="$(
     cd "${REPO_ROOT}"
-    {
-      find crossplane/function -type f \
-        ! -path '*/__pycache__/*' ! -name '*.pyc' ! -path '*/.pytest_cache/*'
-      printf '%s\n' kratix/promises/application-release/pipeline/resolver.py
-    } | LC_ALL=C sort | while IFS= read -r file; do
-      printf '%s  %s\n' "$(sha256_of_stdin <"${file}")" "${file}"
-    done | sha256_of_stdin
+    find crossplane/function -type f \
+      ! -path '*/__pycache__/*' ! -name '*.pyc' ! -path '*/.pytest_cache/*' |
+      LC_ALL=C sort |
+      while IFS= read -r file; do
+        printf '%s  %s\n' "$(sha256_of_stdin <"${file}")" "${file}"
+      done | sha256_of_stdin
   )"
   printf 'dev-%s\n' "${hash:0:12}"
+}
+
+# Print the one tag that every ghcr.io/runtimeconditions image reference in
+# this demo uses. Stop if they use different tags or the mutable "latest".
+app_image_tag() {
+  local tags
+  tags="$(grep -rhoIE --exclude-dir=generated 'ghcr\.io/runtimeconditions/[a-z-]+:[A-Za-z0-9._-]+' "${DEMO_DIR}" |
+    sed 's/.*://' | sort -u || true)"
+  if [[ -z "${tags}" || "${tags}" == *$'\n'* || "${tags}" == latest ]]; then
+    die "the app image references in crossplane/ must share one tag other than latest, found: ${tags//$'\n'/ }"
+  fi
+  printf '%s\n' "${tags}"
 }
 
 # The CPU type of the KinD node, which is the CPU type of the Docker host.

@@ -9,7 +9,6 @@ source "${SCRIPT_DIR}/_lib.sh"
 
 require_command kubectl
 PLATFORM_DIR="${MANIFEST_DIR}/platform"
-KRATIX_MANIFEST_DIR="${REPO_ROOT}/kratix/manifests"
 
 log "installing the ApplicationRelease and RedisCache APIs"
 kctl apply -f "${PLATFORM_DIR}/xrd-redis-cache.yaml" -f "${PLATFORM_DIR}/xrd-application-release.yaml"
@@ -23,10 +22,10 @@ log "installing the compositions"
 kctl apply -f "${PLATFORM_DIR}/composition-redis-cache.yaml" -f "${PLATFORM_DIR}/composition-application-release.yaml"
 
 log "publishing the API catalog"
-kctl apply -f "${KRATIX_MANIFEST_DIR}/catalog/todos-api-catalog.yaml"
+kctl apply -f "${MANIFEST_DIR}/catalog/todos-api-catalog.yaml"
 
 log "deploying the todos API provider"
-apply_with_pull_policy "${KRATIX_MANIFEST_DIR}/apps/todos-api.yaml"
+apply_with_pull_policy "${MANIFEST_DIR}/apps/todos-api.yaml"
 kctl -n demo rollout status deployment/todos-api --timeout=180s
 
 kctl get compositeresourcedefinitions.apiextensions.crossplane.io,compositions.apiextensions.crossplane.io
