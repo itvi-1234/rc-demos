@@ -1,0 +1,18 @@
+# Makes a Redis Deployment and Service with function-runtime-conditions, then
+# lets function-auto-ready mark the cache ready once Redis is up.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: redis-cache
+spec:
+  compositeTypeRef:
+    apiVersion: crossplane.demoteam.io/v1alpha1
+    kind: RedisCache
+  mode: Pipeline
+  pipeline:
+    - step: compose
+      functionRef:
+        name: function-runtime-conditions
+    - step: ready
+      functionRef:
+        name: function-auto-ready

@@ -11,6 +11,8 @@ Each demo has its own workflow under [`.github/workflows/`](.github/workflows):
 | `portable-profile.yaml` | `portable-profile/` |
 | `validated-profile-handoff.yaml` | `validated-profile-handoff/` |
 | `dev-container-profile.yaml` | `dev-container-profile/` |
+| `crossplane.yaml` | `crossplane/` |
+| `publish-images.yaml` | Demo images under `ghcr.io/runtimeconditions/` (tag check on pull requests, publish on `v*` tags) |
 
 ## Changing a demo
 

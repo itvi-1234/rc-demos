@@ -1,0 +1,108 @@
+# The platform API a team uses to ask for an application. It names a
+# RuntimeConditionsProfile in the same namespace and the API catalog to check
+# it against. The function-runtime-conditions function does the rest.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: applicationreleases.crossplane.demoteam.io
+spec:
+  group: crossplane.demoteam.io
+  scope: Namespaced
+  names:
+    kind: ApplicationRelease
+    plural: applicationreleases
+    singular: applicationrelease
+    shortNames:
+      - ar
+  defaultCompositionRef:
+    name: application-release
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: PROFILE
+          type: string
+          jsonPath: .spec.profileRef.name
+        - name: IMAGE
+          type: string
+          jsonPath: .spec.image
+          priority: 1
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              description: What the application needs to run.
+              required:
+                - image
+                - profileRef
+                - catalog
+              properties:
+                image:
+                  type: string
+                  minLength: 1
+                  description: The container image of the application.
+                imagePullPolicy:
+                  type: string
+                  enum: [Always, IfNotPresent, Never]
+                  default: Always
+                  description: Pull policy for the application and its Redis cache.
+                port:
+                  type: integer
+                  minimum: 1
+                  maximum: 65535
+                  default: 8080
+                  description: The port the application listens on.
+                replicas:
+                  type: integer
+                  minimum: 0
+                  default: 1
+                  description: How many copies of the application to run.
+                readinessPath:
+                  type: string
+                  default: /ready
+                  description: HTTP path used for the readiness and liveness probes.
+                environment:
+                  type: string
+                  maxLength: 63
+                  default: dev
+                  description: Environment name written into RuntimeConditionsFulfillment objects.
+                profileRef:
+                  type: object
+                  description: The RuntimeConditionsProfile in the same namespace.
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      minLength: 1
+                catalog:
+                  type: object
+                  description: Where the platform API catalog lives.
+                  required:
+                    - configMapRef
+                  properties:
+                    configMapRef:
+                      type: object
+                      required:
+                        - name
+                        - namespace
+                      properties:
+                        name:
+                          type: string
+                          minLength: 1
+                        namespace:
+                          type: string
+                          minLength: 1
+            status:
+              type: object
+              properties:
+                message:
+                  type: string
+                  description: A short result of the last resolution.
+                resolvedConditions:
+                  type: object
+                  description: How each Runtime Condition in the Profile was met.
+                  x-kubernetes-preserve-unknown-fields: true

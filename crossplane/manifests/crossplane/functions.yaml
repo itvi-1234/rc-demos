@@ -1,0 +1,37 @@
+# Composition functions. The ${...} tokens are replaced by
+# crossplane/scripts/03-install-functions.sh.
+apiVersion: pkg.crossplane.io/v1
+kind: Function
+metadata:
+  name: function-auto-ready
+spec:
+  package: ${FUNCTION_AUTO_READY_PACKAGE}
+---
+# The function package comes from the in-cluster registry over plain http.
+# The KinD node cannot pull images from that registry, so this runtime config
+# runs the image that was built locally and loaded into KinD instead.
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: function-runtime-conditions
+spec:
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            # Crossplane only changes the container with this exact name.
+            - name: package-runtime
+              image: ${FUNCTION_IMAGE}
+---
+apiVersion: pkg.crossplane.io/v1
+kind: Function
+metadata:
+  name: function-runtime-conditions
+spec:
+  package: ${FUNCTION_PACKAGE}
+  runtimeConfigRef:
+    apiVersion: pkg.crossplane.io/v1beta1
+    kind: DeploymentRuntimeConfig
+    name: function-runtime-conditions

@@ -4,7 +4,8 @@
 [Runtime Conditions](https://github.com/runtimeconditions): runnable workload apps,
 committed [Runtime Conditions Profiles](https://github.com/runtimeconditions/spec)
 generated from them, and downstream adapter demos that fulfill those profiles with real
-platforms: a local development binder, Kratix, and a KinD + Cilium + Backstage lab.
+platforms: a local development binder, Kratix, Crossplane, and a KinD + Cilium +
+Backstage lab.
 
 A Runtime Conditions Profile is a portable, machine-readable list of what one workload
 needs at runtime: the APIs, caches, datastores, and environment configuration it depends
@@ -16,7 +17,8 @@ validation checks it against the spec, and a platform fulfills it.
 [request logger](apps/request-logger-http). It depends on a [Todos API](apps/todos-api)
 reachable at `TODOS_API_URL` and a Redis cache at `REDIS_URL`. Its committed Profile,
 [`artifacts/request-logger-http.profile.yaml`](artifacts/request-logger-http.profile.yaml),
-is exactly what the demos in this repo fulfill, in a local dev environment and on Kratix.
+is exactly what the demos in this repo fulfill, in a local dev environment, on Kratix,
+and on Crossplane.
 
 - Guide and concepts: <https://runtimeconditions.io>
 - Profile specification: <https://github.com/runtimeconditions/spec> defines the profile
@@ -46,7 +48,8 @@ sudo apt install rc-cli          # or: sudo dnf install rc-cli
 ```
 
 Then pick a demo to run end to end: [Running the Kratix demo](docs/running-the-kratix-demo.md)
-spins up a full KinD cluster with Kratix, while the [other guides](#documentation) cover the
+spins up a full KinD cluster with Kratix, and the [Crossplane demo](crossplane/README.md)
+does the same with Crossplane. The [other guides](#documentation) cover the
 lighter-weight experiments.
 
 ## What's here
@@ -62,6 +65,7 @@ lighter-weight experiments.
 | [`catalog/apis/`](catalog/apis/) | OpenAPI and catalog files for the Todos API, used by the adapter demos |
 | [`portable-profile/`](portable-profile/) | One generated request-logger Profile consumed by both a local development environment and the Kratix deployment path |
 | [`kratix/`](kratix/) | Kratix Promises, manifests, and scripts that fulfill the Profile on a cluster |
+| [`crossplane/`](crossplane/) | Crossplane XRDs, Compositions, a Python composition function, and scripts that fulfill the Profile on a KinD cluster |
 | [`validated-profile-handoff/`](validated-profile-handoff/) | Verifying trusted upstream validation evidence for exact Profile and extension artifacts before consumer support evaluation |
 | [`dev-container-profile/`](dev-container-profile/) | Development scaffold and acceptance contract for a build-time Profile composition demo |
 | [`cilium-policy/`](cilium-policy/) | A complete KinD, Cilium, Backstage, and microservice lab for building an RCProfile-to-CiliumNetworkPolicy adapter |
@@ -85,6 +89,8 @@ Each demo has its own guide:
 - [Dev-container Profile](dev-container-profile/README.md): build-time Profile
   composition; start from [PROJECT-BRIEF.md](dev-container-profile/PROJECT-BRIEF.md),
   design notes in [COMPOSITION-NOTES.md](dev-container-profile/COMPOSITION-NOTES.md)
+- [Crossplane demo](crossplane/README.md): the Profile as a cluster object, fulfilled
+  by a Crossplane composition function on KinD, plus the breaking-change path
 - [Cilium policy lab](cilium-policy/README.md): RCProfile-to-CiliumNetworkPolicy
   adapter; contract in [docs/adapter-contract.md](cilium-policy/docs/adapter-contract.md),
   setup in [docs/manual-install.md](cilium-policy/docs/manual-install.md)

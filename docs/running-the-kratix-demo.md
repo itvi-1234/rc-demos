@@ -41,7 +41,9 @@ to the same version tag:
 `kratix/scripts/image-tag.sh` prints that tag and fails if the references disagree
 or use `latest`. Pushing a git tag with the same name runs
 `.github/workflows/publish-images.yaml`, which builds and publishes the four images.
-To release new images, change the tag in the manifests and push the matching git tag.
+To release new images, change the tag everywhere `kratix/scripts/image-tag.sh` finds
+it (in `kratix/`, `validated-profile-handoff/kratix/` and `crossplane/`, which
+includes the Crossplane README and tests), then push the matching git tag.
 
 Until a tag is published, a KinD cluster can use images built from this checkout:
 run `kratix/scripts/load-local-images.sh`, which builds them under the pinned tag,

@@ -1,0 +1,22 @@
+# The same release, used by 07-demo-breaking-change.sh while the catalog holds
+# an incompatible todos API contract. Crossplane must refuse it.
+apiVersion: crossplane.demoteam.io/v1alpha1
+kind: ApplicationRelease
+metadata:
+  name: request-logger-breaking
+  namespace: demo
+  annotations:
+    # Crossplane does not watch the Profile, so check it again every 15 seconds.
+    crossplane.io/poll-interval: "15s"
+spec:
+  image: ghcr.io/runtimeconditions/request-logger:v0.1.0
+  imagePullPolicy: Always
+  port: 8080
+  readinessPath: /ready
+  environment: dev
+  profileRef:
+    name: request-logger-http
+  catalog:
+    configMapRef:
+      name: platform-api-catalog
+      namespace: platform-demo-system

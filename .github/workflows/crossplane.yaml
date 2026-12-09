@@ -1,0 +1,96 @@
+name: Crossplane demo
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/crossplane.yaml"
+      - "crossplane/**"
+      - "kratix/promises/application-release/pipeline/resolver.py"
+      - "kratix/scripts/image-tag.sh"
+      - "kratix/manifests/catalog/**"
+      - "kratix/manifests/apps/**"
+      - "apps/request-logger-http/**"
+      - "apps/todos-api/**"
+      - "artifacts/**"
+      - "portable-profile/scripts/**"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/crossplane.yaml"
+      - "crossplane/**"
+      - "kratix/promises/application-release/pipeline/resolver.py"
+      - "kratix/scripts/image-tag.sh"
+      - "kratix/manifests/catalog/**"
+      - "kratix/manifests/apps/**"
+      - "apps/request-logger-http/**"
+      - "apps/todos-api/**"
+      - "artifacts/**"
+      - "portable-profile/scripts/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  function-tests:
+    name: Composition function unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Function tests (reuse the Kratix resolver)
+        run: |
+          python -m venv "$RUNNER_TEMP/fn-venv"
+          "$RUNNER_TEMP/fn-venv/bin/pip" install --quiet -r crossplane/function/requirements.txt
+          PYTHONPATH=crossplane/function:kratix/promises/application-release/pipeline \
+            "$RUNNER_TEMP/fn-venv/bin/python" -m unittest discover -s crossplane/function/tests -v
+
+  kind:
+    name: Real Crossplane on KinD
+    needs: function-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KIND_VERSION: v0.31.0
+      KIND_SHA256: eb244cbafcc157dff60cf68693c14c9a75c4e6e6fedaf9cd71c58117cb93e3fa
+      KUBECTL_VERSION: v1.35.0
+      KUBECTL_SHA256: a2e984a18a0c063279d692533031c1eff93a262afcc0afdc517375432d060989
+      HELM_VERSION: v4.3.3
+      HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/request-logger-http/go.mod
+          cache-dependency-path: apps/request-logger-http/go.sum
+      - name: Install pinned rc-cli
+        run: |
+          rc_path="$(sh portable-profile/scripts/install-rc.sh)"
+          echo "RC_CLI=$rc_path" >> "$GITHUB_ENV"
+      - name: Install pinned kind, kubectl, and helm
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          curl -fsSL "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64" -o "$bin/kind"
+          echo "${KIND_SHA256}  $bin/kind" | sha256sum --check
+          curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" -o "$bin/kubectl"
+          echo "${KUBECTL_SHA256}  $bin/kubectl" | sha256sum --check
+          curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" -o "$RUNNER_TEMP/helm.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" linux-amd64/helm
+          mv "$RUNNER_TEMP/linux-amd64/helm" "$bin/helm"
+          chmod +x "$bin/kind" "$bin/kubectl" "$bin/helm"
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Profile to running app on Crossplane, then the breaking change
+        run: crossplane/scripts/kind-ci.sh
+      - name: Keep diagnostics even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossplane-demo-diagnostics
+          path: crossplane/generated/diagnostics/
+          if-no-files-found: warn

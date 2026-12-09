@@ -1,0 +1,17 @@
+# Python packages for the composition function, pinned to exact versions.
+# The first four are the ones the function uses. The rest are what they need,
+# as pip installs them in python:3.12-slim (from pip freeze). Pin them too, so
+# a rebuild with the same tag always gets the same packages.
+crossplane-function-sdk-python==0.15.1
+grpcio==1.84.0
+click==8.5.1
+PyYAML==6.0.2
+
+annotated-types==0.8.0
+grpcio-reflection==1.84.0
+protobuf==7.36.2
+pydantic==2.14.4
+pydantic_core==2.50.5
+structlog==26.1.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0

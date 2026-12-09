@@ -1,0 +1,16 @@
+# Crossplane needs these rights to read the Profile the function asks for and
+# to write RuntimeConditionsFulfillment objects. The label adds the rules to
+# the main Crossplane ClusterRole.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runtimeconditions:aggregate-to-crossplane
+  labels:
+    rbac.crossplane.io/aggregate-to-crossplane: "true"
+rules:
+  - apiGroups: [runtimeconditions.io]
+    resources: [runtimeconditionsprofiles]
+    verbs: [get, list, watch]
+  - apiGroups: [runtimeconditions.io]
+    resources: [runtimeconditionsfulfillments]
+    verbs: [get, list, watch, create, update, patch, delete]

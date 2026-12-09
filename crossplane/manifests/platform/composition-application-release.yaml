@@ -1,0 +1,18 @@
+# Resolves the Profile with function-runtime-conditions, then lets
+# function-auto-ready mark the release ready once everything it made is healthy.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: application-release
+spec:
+  compositeTypeRef:
+    apiVersion: crossplane.demoteam.io/v1alpha1
+    kind: ApplicationRelease
+  mode: Pipeline
+  pipeline:
+    - step: resolve
+      functionRef:
+        name: function-runtime-conditions
+    - step: ready
+      functionRef:
+        name: function-auto-ready

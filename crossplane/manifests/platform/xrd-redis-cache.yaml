@@ -1,0 +1,57 @@
+# A Redis cache inside the cluster. The ApplicationRelease composition creates
+# one for every cache condition in the Profile.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: rediscaches.crossplane.demoteam.io
+spec:
+  group: crossplane.demoteam.io
+  scope: Namespaced
+  names:
+    kind: RedisCache
+    plural: rediscaches
+    singular: rediscache
+  defaultCompositionRef:
+    name: redis-cache
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: SIZE
+          type: string
+          jsonPath: .spec.size
+        - name: URL
+          type: string
+          jsonPath: .status.connection.url
+          priority: 1
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                size:
+                  type: string
+                  enum: [small, medium, large]
+                  default: small
+                  description: Sets the CPU and memory for Redis.
+                imagePullPolicy:
+                  type: string
+                  enum: [Always, IfNotPresent, Never]
+                  default: Always
+                  description: Pull policy for the Redis image.
+            status:
+              type: object
+              properties:
+                connection:
+                  type: object
+                  description: How to reach this Redis cache inside the cluster.
+                  properties:
+                    host:
+                      type: string
+                    port:
+                      type: integer
+                    url:
+                      type: string

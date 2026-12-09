@@ -49,8 +49,9 @@ enum constants that name the field types, and the Python demo does not declare i
 yet, so those two profiles omit it.
 
 **Condition names.** The profilers do not give Conditions a `name` (it is
-optional in core 0.4.0). The Kratix resolver and the development binder name
-such Conditions after their kind (`api-1`, `cache-1`) in their messages.
+optional in core 0.4.0). The Kratix resolver, the Crossplane function, and the
+development binder name such Conditions after their kind (`api-1`, `cache-1`) in
+their messages.
 
 `portable-profile/scripts/generate-profile.sh` runs `rc profile generate` on the
 Go app with exactly those flags (put `rc` on `PATH`, or set `RC` or `RC_CLI` to the

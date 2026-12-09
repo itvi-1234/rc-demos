@@ -1,0 +1,25 @@
+apiVersion: meta.pkg.crossplane.io/v1
+kind: Function
+metadata:
+  name: function-runtime-conditions
+  annotations:
+    meta.crossplane.io/source: github.com/runtimeconditions/rc-demos
+    meta.crossplane.io/license: MIT
+    meta.crossplane.io/description: |
+      Composes the ApplicationRelease and RedisCache resources of the
+      Runtime Conditions Crossplane demo.
+    meta.crossplane.io/readme: |
+      This function reads the RuntimeConditionsProfile that an
+      ApplicationRelease points to, and the platform API catalog. It checks
+      every Condition in the Profile against what the platform supports. When
+      all checks pass, it creates the app Deployment and Service, a RedisCache
+      for each cache Condition, and a RuntimeConditionsFulfillment for each
+      named Condition. When a check fails, it reports the reason on the
+      ApplicationRelease and creates nothing new.
+
+      For a RedisCache it creates a Redis Deployment and Service.
+
+      It is a demo. See crossplane/README.md in the rc-demos repository.
+spec:
+  crossplane:
+    version: ">=v2.0.0-0"
