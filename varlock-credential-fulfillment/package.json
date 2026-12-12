@@ -1,0 +1,7 @@
+{
+  "name": "rc-varlock-credential-fulfillment",
+  "private": true,
+  "dependencies": {
+    "varlock": "1.25.0"
+  }
+}

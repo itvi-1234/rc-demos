@@ -1,0 +1,30 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+    name: authenticated-todos
+workload:
+    uri: github.com/runtimeconditions/rc-demos/varlock-credential-fulfillment/workload
+    version: dev
+extensions:
+    - https://runtimeconditions.io/extensions/rc/common-integrations:v1alpha2
+    - https://runtimeconditions.io/extensions/rc/env-configuration:v1alpha2
+conditions:
+    - configuration:
+        env:
+            - name: TODOS_API_URL
+              property: baseUrl
+              required: true
+            - name: TODOS_API_TOKEN
+              property: token
+              required: true
+              sensitive: true
+      interface:
+        operations:
+            - method: GET
+              path: /todos/{id}
+        spec:
+            format: openapi
+            uri: catalog://api/default/authenticated-todos
+            version: 1.0.0
+        type: http
+      kind: api
