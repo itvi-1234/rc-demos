@@ -1,0 +1,82 @@
+# Nested objects, lists of objects, lists of strings, a map, and required
+# fields at every level.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: webservices.apps.example.com
+spec:
+  group: apps.example.com
+  scope: Namespaced
+  names:
+    kind: WebService
+    plural: webservices
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: A web service and the ports it listens on.
+          properties:
+            spec:
+              type: object
+              description: What the web service needs.
+              required: [image, ports]
+              properties:
+                image:
+                  type: string
+                  minLength: 1
+                  description: The container image.
+                ports:
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  description: The ports the service listens on.
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [name]
+                  items:
+                    type: object
+                    required: [name, port]
+                    properties:
+                      name:
+                        type: string
+                        maxLength: 15
+                      port:
+                        type: integer
+                        minimum: 1
+                        maximum: 65535
+                      protocol:
+                        type: string
+                        enum: [TCP, UDP]
+                        default: TCP
+                hosts:
+                  type: array
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    format: hostname
+                labels:
+                  type: object
+                  description: Labels to add to every object.
+                  additionalProperties:
+                    type: string
+                    maxLength: 63
+                resources:
+                  type: object
+                  properties:
+                    limits:
+                      type: object
+                      required: [cpu]
+                      properties:
+                        cpu:
+                          type: string
+                          pattern: ^[0-9]+m?$
+                        tier:
+                          type: string
+                          enum: [burst, steady]
+            status:
+              type: object
+              properties:
+                url:
+                  type: string

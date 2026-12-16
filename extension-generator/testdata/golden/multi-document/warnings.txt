@@ -1,0 +1,1 @@
+Crossplane XRD schemas.events.example.com, version v1: spec.crossplane: left out, because Crossplane owns spec.crossplane

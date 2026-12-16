@@ -1,0 +1,15 @@
+# expect: missing property 'profile'
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: kratix-application-release-invalid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/platform.demoteam.io/applicationrelease/0.1.0/runtimeconditions.extension.yaml
+conditions:
+  - name: app
+    kind: platform.demoteam.io.applicationrelease
+    interface:
+      type: v1alpha1
+      image: ghcr.io/example/request-logger:1.0.0

@@ -1,0 +1,18 @@
+# served is the string "true", not a boolean. Kubernetes rejects it too.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: quotes.example.com
+spec:
+  group: example.com
+  scope: Namespaced
+  names:
+    kind: Quote
+    plural: quotes
+  versions:
+    - name: v1
+      served: "true"
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object

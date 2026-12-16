@@ -1,0 +1,17 @@
+# Crossplane v1 XRDs are not supported.
+apiVersion: apiextensions.crossplane.io/v1
+kind: CompositeResourceDefinition
+metadata:
+  name: xdatabases.old.example.com
+spec:
+  group: old.example.com
+  names:
+    kind: XDatabase
+    plural: xdatabases
+  versions:
+    - name: v1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object

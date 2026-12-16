@@ -1,0 +1,18 @@
+# The group is not a DNS subdomain. The tool would otherwise write outside --out.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: escapes.example.com
+spec:
+  group: ../../escaped
+  scope: Namespaced
+  names:
+    kind: Escape
+    plural: escapes
+  versions:
+    - name: v1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object

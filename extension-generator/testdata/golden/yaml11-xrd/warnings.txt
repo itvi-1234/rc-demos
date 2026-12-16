@@ -1,0 +1,7 @@
+testdata/inputs/yaml11-xrd.yaml: document 1: line 32: Kubernetes reads the key y as true, so this tool uses true too; put the key in quotes, such as "y", if you mean y
+Crossplane XRD switches.yaml11.example.org, version v1alpha1: spec.answer: enum value true (line 26) is not of type string, so neither Kubernetes nor this extension accepts it; put it in quotes in the Promise or XRD if it is meant as text
+Crossplane XRD switches.yaml11.example.org, version v1alpha1: spec.answer: enum value false (line 26) is not of type string, so neither Kubernetes nor this extension accepts it; put it in quotes in the Promise or XRD if it is meant as text
+Crossplane XRD switches.yaml11.example.org, version v1alpha1: spec.kubernetesVersion: enum value 1.3 (line 63) is not of type string, so neither Kubernetes nor this extension accepts it; put it in quotes in the Promise or XRD if it is meant as text
+Crossplane XRD switches.yaml11.example.org, version v1alpha1: spec.mode: nullable is not used, because Kubernetes rejects null for a field with an enum
+Crossplane XRD switches.yaml11.example.org, version v1alpha1: spec.modeWithNull: nullable is not used, because Kubernetes rejects null for a field with an enum
+Crossplane XRD switches.yaml11.example.org, version v1alpha1: spec.modeWithNull: null in enum is left out, because Kubernetes rejects null for a field with an enum

@@ -1,0 +1,15 @@
+# expect: 'staging' does not match pattern
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: postgresql-invalid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/marketplace.example.com/postgresql/1.0.0/runtimeconditions.extension.yaml
+conditions:
+  - name: orders-db
+    kind: marketplace.example.com.postgresql
+    interface:
+      type: v1alpha1
+      env: staging

@@ -1,0 +1,9 @@
+# Written by extension-generator. extension-adapter reads it.
+extension: https://platform.example.com/extensions/data.example.com/database/0.3.0/runtimeconditions.extension.yaml
+kind: data.example.com.database
+source: crd
+resource:
+  group: data.example.com
+  kind: Database
+  scope: Namespaced
+  versions: [v1]

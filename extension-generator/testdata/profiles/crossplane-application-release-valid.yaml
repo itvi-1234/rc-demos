@@ -1,0 +1,20 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: crossplane-application-release-valid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/crossplane.demoteam.io/applicationrelease/0.1.0/runtimeconditions.extension.yaml
+conditions:
+  - name: app
+    kind: crossplane.demoteam.io.applicationrelease
+    interface:
+      type: v1alpha1
+      image: ghcr.io/example/request-logger:1.0.0
+      profileRef:
+        name: request-logger
+      catalog:
+        configMapRef:
+          name: platform-api-catalog
+          namespace: platform-demo-system

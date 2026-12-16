@@ -1,0 +1,26 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: edge-cases-valid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/batch.example.com/job:0.1.0
+conditions:
+  # size is required in the XRD but has a default, so it is left out.
+  - name: nightly
+    kind: batch.example.com.job
+    interface:
+      type: v1
+      image: report:1
+      app.kubernetes.io/tier: worker
+      logging: "on"
+      note: null
+      backupRegion: eu-west-1
+      template:
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: report-settings
+        data:
+          format: pdf

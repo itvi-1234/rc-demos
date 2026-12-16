@@ -1,0 +1,68 @@
+# A PostgreSQL Promise with five optional fields. Each field has a default,
+# so a request can leave every field out.
+apiVersion: platform.kratix.io/v1alpha1
+kind: Promise
+metadata:
+  name: postgresql
+  labels:
+    kratix.io/promise-version: v1.0.0
+spec:
+  api:
+    apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: postgresqls.marketplace.example.com
+    spec:
+      group: marketplace.example.com
+      names:
+        kind: PostgreSQL
+        plural: postgresqls
+        singular: postgresql
+      scope: Namespaced
+      versions:
+        - name: v1alpha1
+          served: true
+          storage: true
+          schema:
+            openAPIV3Schema:
+              type: object
+              description: A PostgreSQL database for one team.
+              properties:
+                spec:
+                  type: object
+                  properties:
+                    backupEnabled:
+                      type: boolean
+                      default: false
+                      description: Turns on daily backups of the database.
+                    dbName:
+                      type: string
+                      default: postgres
+                      description: Name of the database to create.
+                    env:
+                      type: string
+                      pattern: ^(dev|prod)$
+                      default: dev
+                      description: The environment the database is for.
+                    namespace:
+                      type: string
+                      default: default
+                      description: Namespace where the database runs.
+                    teamId:
+                      type: string
+                      default: acid
+                      description: The team that owns the database.
+                status:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+  workflows:
+    resource:
+      configure:
+        - apiVersion: platform.kratix.io/v1alpha1
+          kind: Pipeline
+          metadata:
+            name: instance-configure
+          spec:
+            containers:
+              - name: configure
+                image: example.com/postgresql-configure:v1.0.0

@@ -1,0 +1,2 @@
+Kubernetes CustomResourceDefinition databases.data.example.com: version v1alpha1 is not served, so it gets no interface type
+Kubernetes CustomResourceDefinition databases.data.example.com, version v1: spec: x-kubernetes-validations rule "!has(self.replicas) || self.engine != 'sqlite' || self.replicas == 1" cannot be checked by JSON Schema, so rc does not check it; the description says it, and extension-adapter checks it

@@ -1,0 +1,46 @@
+# Written by extension-generator. extension-adapter reads it.
+# The openAPIV3Schema of each served version of the Kratix Promise application-release, as Kubernetes reads it.
+# extension-adapter checks each resource against it, as the Kubernetes API server does.
+extension: https://platform.example.com/extensions/platform.demoteam.io/applicationrelease/0.1.0/runtimeconditions.extension.yaml
+versions:
+  - name: v1alpha1
+    openAPIV3Schema:
+      type: object
+      required:
+        - spec
+      properties:
+        spec:
+          type: object
+          required:
+            - image
+            - profile
+          properties:
+            image:
+              type: string
+            imagePullPolicy:
+              type: string
+              default: Always
+            port:
+              type: integer
+              default: 8080
+            replicas:
+              type: integer
+              default: 1
+            readinessPath:
+              type: string
+              default: /ready
+            profile:
+              type: string
+            catalog:
+              type: object
+              properties:
+                configMapRef:
+                  type: object
+                  required:
+                    - name
+                    - namespace
+                  properties:
+                    name:
+                      type: string
+                    namespace:
+                      type: string

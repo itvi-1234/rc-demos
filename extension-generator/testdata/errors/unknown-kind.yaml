@@ -1,0 +1,7 @@
+# Only Kratix Promises and Crossplane v2 XRDs are read.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1

@@ -1,0 +1,17 @@
+# No served version means no interface type at all.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: caches.old.example.com
+spec:
+  group: old.example.com
+  names:
+    kind: Cache
+    plural: caches
+  versions:
+    - name: v1
+      served: false
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object

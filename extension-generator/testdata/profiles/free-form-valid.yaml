@@ -1,0 +1,16 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: free-form-valid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/labs.example.com/sandbox:0.4.0
+conditions:
+  - name: lab
+    kind: labs.example.com.sandbox
+    interface:
+      type: v1
+      anything: 1
+      nested:
+        more: true

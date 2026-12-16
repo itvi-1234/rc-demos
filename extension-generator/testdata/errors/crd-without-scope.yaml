@@ -1,0 +1,17 @@
+# A CustomResourceDefinition must say its scope.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.scope.example.com
+spec:
+  group: scope.example.com
+  names:
+    kind: Widget
+    plural: widgets
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object

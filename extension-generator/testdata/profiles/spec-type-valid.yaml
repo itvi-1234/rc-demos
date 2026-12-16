@@ -1,0 +1,15 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: spec-type-valid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/net.example.com/network:0.1.0
+conditions:
+  - name: edge
+    kind: net.example.com.network
+    interface:
+      type: v1
+      networkType: public
+      cidr: 10.0.0.0/16

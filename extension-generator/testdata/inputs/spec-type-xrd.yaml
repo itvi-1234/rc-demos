@@ -1,0 +1,31 @@
+# spec.type would clash with interface.type, which holds the API version. With
+# --rename type=networkType, a Condition writes it as interface.networkType.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: networks.net.example.com
+spec:
+  group: net.example.com
+  names:
+    kind: Network
+    plural: networks
+  versions:
+    - name: v1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [type]
+              properties:
+                type:
+                  type: string
+                  enum: [public, private]
+                  description: Whether the network is reachable from the internet.
+                cidr:
+                  type: string
+                  pattern: ^[0-9./]+$
+                  description: Address range of the network, such as 10.0.0.0/16.

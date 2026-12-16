@@ -1,0 +1,21 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: plain-crd-valid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/data.example.com/database:0.3.0
+conditions:
+  - name: orders-db
+    kind: data.example.com.database
+    interface:
+      type: v1
+      engine: postgres
+      replicas: 3
+  - name: reports-db
+    kind: data.example.com.database
+    optional: true
+    interface:
+      type: v1
+      engine: sqlite

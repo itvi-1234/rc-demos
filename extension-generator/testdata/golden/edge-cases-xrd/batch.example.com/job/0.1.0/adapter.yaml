@@ -1,0 +1,9 @@
+# Written by extension-generator. extension-adapter reads it.
+extension: https://platform.example.com/extensions/batch.example.com/job/0.1.0/runtimeconditions.extension.yaml
+kind: batch.example.com.job
+source: crossplane-xrd
+resource:
+  group: batch.example.com
+  kind: Job
+  scope: Namespaced
+  versions: [v1beta1, v1]

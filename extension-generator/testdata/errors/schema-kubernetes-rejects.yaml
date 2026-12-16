@@ -1,0 +1,25 @@
+# Kubernetes rejects this schema: a CEL rule names a field that the schema does not have.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: gadgets.cel.example.com
+spec:
+  group: cel.example.com
+  names:
+    kind: Gadget
+    plural: gadgets
+  versions:
+    - name: v1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              x-kubernetes-validations:
+                - rule: self.nope > 1
+              properties:
+                size:
+                  type: integer

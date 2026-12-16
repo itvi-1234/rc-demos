@@ -1,0 +1,27 @@
+# Claims are not supported: scope LegacyCluster is rejected.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: databases.legacy.example.com
+spec:
+  group: legacy.example.com
+  scope: LegacyCluster
+  names:
+    kind: Database
+    plural: databases
+  claimNames:
+    kind: DatabaseClaim
+    plural: databaseclaims
+  versions:
+    - name: v1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                size:
+                  type: string

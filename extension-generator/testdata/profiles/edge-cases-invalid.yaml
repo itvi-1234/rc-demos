@@ -1,0 +1,17 @@
+# expect: missing property 'kind'
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: edge-cases-invalid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/batch.example.com/job:0.1.0
+conditions:
+  - name: nightly
+    kind: batch.example.com.job
+    interface:
+      type: v1
+      image: report:1
+      template:
+        apiVersion: v1

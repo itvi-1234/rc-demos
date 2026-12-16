@@ -1,0 +1,48 @@
+# A CustomResourceDefinition with two served versions. v1 calls a field networkType, and v2
+# calls the same field type. With --rename type=networkType, the rename applies only to v2, and
+# interface.networkType is spec.networkType in v1 and spec.type in v2.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: links.net.example.com
+spec:
+  group: net.example.com
+  scope: Namespaced
+  names:
+    kind: Link
+    plural: links
+    singular: link
+    listKind: LinkList
+  versions:
+    - name: v1
+      served: true
+      storage: false
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                networkType:
+                  type: string
+                  description: The kind of network.
+                cidr:
+                  type: string
+                  description: The address range.
+    - name: v2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                type:
+                  type: string
+                  description: The kind of network.
+                cidr:
+                  type: string
+                  description: The address range.

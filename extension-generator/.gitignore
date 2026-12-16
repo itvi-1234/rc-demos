@@ -1,0 +1,4 @@
+# The binaries that go build makes, and the output folder of the examples in README.md.
+/extension-generator
+/extension-adapter
+/out/

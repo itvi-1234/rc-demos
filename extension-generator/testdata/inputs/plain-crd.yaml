@@ -1,0 +1,50 @@
+# A plain CustomResourceDefinition, not inside a Promise. It has no version label, so the
+# extension version comes from --version. v1alpha1 is not served, so it gets no interface type.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: databases.data.example.com
+spec:
+  group: data.example.com
+  scope: Namespaced
+  names:
+    kind: Database
+    plural: databases
+    singular: database
+    listKind: DatabaseList
+  versions:
+    - name: v1alpha1
+      served: false
+      storage: false
+      schema:
+        openAPIV3Schema:
+          type: object
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: A database that the platform runs for a team.
+          properties:
+            spec:
+              type: object
+              required: [engine]
+              x-kubernetes-validations:
+                - rule: "!has(self.replicas) || self.engine != 'sqlite' || self.replicas == 1"
+                  message: An sqlite database has only one replica.
+              properties:
+                engine:
+                  type: string
+                  enum: [postgres, mysql, sqlite]
+                  description: The database engine.
+                storageGB:
+                  type: integer
+                  minimum: 1
+                  default: 10
+                  description: Disk size in GB.
+                replicas:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                  description: How many copies of the database run.

@@ -1,0 +1,9 @@
+# Written by extension-generator. extension-adapter reads it.
+extension: https://platform.example.com/extensions/labs.example.com/sandbox/0.4.0/runtimeconditions.extension.yaml
+kind: labs.example.com.sandbox
+source: kratix-promise
+resource:
+  group: labs.example.com
+  kind: Sandbox
+  scope: Namespaced
+  versions: [v1]

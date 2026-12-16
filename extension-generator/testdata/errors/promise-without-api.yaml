@@ -1,0 +1,13 @@
+# A Promise that only installs dependencies offers no API.
+apiVersion: platform.kratix.io/v1alpha1
+kind: Promise
+metadata:
+  name: operators-only
+  labels:
+    kratix.io/promise-version: v0.1.0
+spec:
+  dependencies:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: operators

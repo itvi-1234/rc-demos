@@ -1,0 +1,16 @@
+# expect: at '/interface/answer': value must be one of true, false
+# Kubernetes reads the unquoted enum [yes, no] as [true, false], so it rejects the text "yes".
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: yaml11-invalid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/yaml11.example.org/switch:0.1.0
+conditions:
+  - name: switch
+    kind: yaml11.example.org.switch
+    interface:
+      type: v1alpha1
+      answer: "yes"

@@ -1,0 +1,88 @@
+# Values that Kubernetes reads as YAML 1.1. When they are not quoted, yes and no are booleans,
+# the key y is the text "true", 0x10 and 012 are numbers and a date becomes a time in text.
+# The generator must read each value as Kubernetes does.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: switches.yaml11.example.org
+spec:
+  group: yaml11.example.org
+  names:
+    kind: Switch
+    plural: switches
+  versions:
+    - name: v1alpha1
+      served: yes
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                answer:
+                  type: string
+                  enum: [yes, no]
+                  description: Kubernetes reads this enum as true and false, so no text matches it
+                quotedAnswer:
+                  type: string
+                  enum: ["yes", "no"]
+                  description: Quoted, so these are the words yes and no.
+                y:
+                  type: integer
+                  description: Kubernetes reads this key as true.
+                wait:
+                  type: boolean
+                  default: True
+                  description: Whether to wait for the job
+                enabled:
+                  type: boolean
+                  default: yes
+                  description: |
+                    Turn it on
+                    or off
+                size:
+                  type: integer
+                  default: 0x10
+                  minimum: 012
+                  maximum: 1_000
+                  description: Size in GiB.
+                ratio:
+                  type: number
+                  default: 2.5e0
+                  multipleOf: 0.50
+                limit:
+                  type: number
+                  default: 1e3
+                level:
+                  type: integer
+                  enum: [0x10, 32]
+                kubernetesVersion:
+                  type: string
+                  enum: [1.30, "1.31"]
+                  description: The unquoted 1.30 is the number 1.3, so only 1.31 works.
+                since:
+                  type: string
+                  default: 2024-01-02
+                modes:
+                  type: array
+                  items:
+                    type: string
+                    default: fast
+                tags:
+                  type: object
+                  additionalProperties:
+                    type: string
+                    default: none
+                mode:
+                  type: string
+                  nullable: true
+                  enum: [fifo, standard]
+                modeWithNull:
+                  type: string
+                  nullable: true
+                  enum: [fifo, standard, null]
+                note:
+                  type: string
+                  nullable: on

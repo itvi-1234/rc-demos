@@ -1,0 +1,24 @@
+# Written by extension-generator. extension-adapter reads it.
+# The openAPIV3Schema of each served version of the Crossplane XRD networks.net.example.com, as Kubernetes reads it.
+# extension-adapter checks each resource against it, as the Kubernetes API server does.
+extension: https://platform.example.com/extensions/net.example.com/network/0.1.0/runtimeconditions.extension.yaml
+versions:
+  - name: v1
+    openAPIV3Schema:
+      type: object
+      properties:
+        spec:
+          type: object
+          required:
+            - type
+          properties:
+            type:
+              type: string
+              enum:
+                - public
+                - private
+              description: Whether the network is reachable from the internet.
+            cidr:
+              type: string
+              pattern: ^[0-9./]+$
+              description: Address range of the network, such as 10.0.0.0/16.

@@ -1,0 +1,19 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: yaml11-valid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/yaml11.example.org/switch:0.1.0
+conditions:
+  - name: switch
+    kind: yaml11.example.org.switch
+    interface:
+      type: v1alpha1
+      quotedAnswer: "yes"
+      "true": 3
+      size: 16
+      level: 32
+      kubernetesVersion: "1.31"
+      mode: standard

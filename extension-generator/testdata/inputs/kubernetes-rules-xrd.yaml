@@ -1,0 +1,71 @@
+# Kubernetes schema rules: int-or-string, preserve-unknown-fields, nullable,
+# exclusive bounds, CEL rules, a CEL rule with oldSelf and an embedded object.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: queues.messaging.example.com
+spec:
+  group: messaging.example.com
+  scope: Cluster
+  names:
+    kind: Queue
+    plural: queues
+  versions:
+    - name: v1beta1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-validations:
+            - rule: self.metadata.name.size() <= 40
+          properties:
+            spec:
+              type: object
+              x-kubernetes-validations:
+                - rule: "!has(self.minReplicas) || !has(self.maxReplicas) || self.minReplicas <= self.maxReplicas"
+                  message: minReplicas must not be more than maxReplicas.
+              properties:
+                maxSurge:
+                  x-kubernetes-int-or-string: true
+                  anyOf:
+                    - type: integer
+                    - type: string
+                  pattern: ^[0-9]+%$
+                  description: How many extra copies may run during an update, as a number or a percent.
+                settings:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: Free-form settings passed to the queue.
+                extra:
+                  x-kubernetes-preserve-unknown-fields: true
+                deadLetterQueue:
+                  type: string
+                  nullable: true
+                  description: Name of a queue for failed messages, or null for none.
+                mode:
+                  type: string
+                  nullable: true
+                  enum: [fifo, standard]
+                minReplicas:
+                  type: integer
+                  minimum: 0
+                  exclusiveMinimum: true
+                maxReplicas:
+                  type: integer
+                  maximum: 10
+                  exclusiveMaximum: false
+                retention:
+                  type: string
+                  x-kubernetes-validations:
+                    - rule: self.endsWith('h') || self.endsWith('d')
+                region:
+                  type: string
+                  description: Region of the queue.
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: region cannot change.
+                consumerTemplate:
+                  type: object
+                  x-kubernetes-embedded-resource: true
+                  x-kubernetes-preserve-unknown-fields: true

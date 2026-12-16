@@ -1,0 +1,9 @@
+# Written by extension-generator. extension-adapter reads it.
+extension: https://platform.example.com/extensions/events.example.com/schema/0.2.0/runtimeconditions.extension.yaml
+kind: events.example.com.schema
+source: crossplane-xrd
+resource:
+  group: events.example.com
+  kind: Schema
+  scope: Namespaced
+  versions: [v1]

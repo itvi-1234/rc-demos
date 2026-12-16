@@ -1,0 +1,13 @@
+# Written by extension-generator. extension-adapter reads it.
+extension: https://platform.example.com/extensions/net.example.com/link/0.1.0/runtimeconditions.extension.yaml
+kind: net.example.com.link
+source: crd
+resource:
+  group: net.example.com
+  kind: Link
+  scope: Namespaced
+  versions: [v1, v2]
+renames:
+  - interfaceField: networkType
+    specField: type
+    versions: [v2]

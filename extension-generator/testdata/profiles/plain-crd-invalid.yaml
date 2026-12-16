@@ -1,0 +1,15 @@
+# expect: interface.engine oracle for data.example.com.database
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: plain-crd-invalid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/data.example.com/database:0.3.0
+conditions:
+  - name: orders-db
+    kind: data.example.com.database
+    interface:
+      type: v1
+      engine: oracle

@@ -1,0 +1,9 @@
+# Written by extension-generator. extension-adapter reads it.
+extension: https://platform.example.com/extensions/yaml11.example.org/switch/0.1.0/runtimeconditions.extension.yaml
+kind: yaml11.example.org.switch
+source: crossplane-xrd
+resource:
+  group: yaml11.example.org
+  kind: Switch
+  scope: Namespaced
+  versions: [v1alpha1]

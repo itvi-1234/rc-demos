@@ -1,0 +1,14 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: crossplane-redis-cache-valid
+workload:
+  uri: https://example.com/workloads/demo
+extensions:
+  - https://platform.example.com/extensions/crossplane.demoteam.io/rediscache/0.1.0/runtimeconditions.extension.yaml
+conditions:
+  - name: cache
+    kind: crossplane.demoteam.io.rediscache
+    interface:
+      type: v1alpha1
+      size: medium

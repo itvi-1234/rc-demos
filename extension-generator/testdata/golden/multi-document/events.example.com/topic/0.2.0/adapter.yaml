@@ -1,0 +1,9 @@
+# Written by extension-generator. extension-adapter reads it.
+extension: https://platform.example.com/extensions/events.example.com/topic/0.2.0/runtimeconditions.extension.yaml
+kind: events.example.com.topic
+source: kratix-promise
+resource:
+  group: events.example.com
+  kind: Topic
+  scope: Namespaced
+  versions: [v1]
