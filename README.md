@@ -66,6 +66,7 @@ lighter-weight experiments.
 | [`portable-profile/`](portable-profile/) | One generated request-logger Profile consumed by both a local development environment and the Kratix deployment path |
 | [`kratix/`](kratix/) | Kratix Promises, manifests, and scripts that fulfill the Profile on a cluster |
 | [`crossplane/`](crossplane/) | Crossplane XRDs, Compositions, a Python composition function, and scripts that fulfill the Profile on a KinD cluster |
+| [`extension-generator/`](extension-generator/) | Go tools for both directions: one turns a Kratix Promise, a Crossplane v2 XRD or a plain CustomResourceDefinition into a Runtime Conditions extension definition, the other turns the Conditions of a Profile back into Kratix resource requests, Crossplane composite resources or custom resources. With `--apply`, it applies them to a cluster and writes a RuntimeConditionsFulfillment for each fulfilled Condition |
 | [`varlock-credential-fulfillment/`](varlock-credential-fulfillment/) | One authenticated API Profile fulfilled with an environment token and through the Varlock credential proxy |
 | [`validated-profile-handoff/`](validated-profile-handoff/) | Verifying trusted upstream validation evidence for exact Profile and extension artifacts before consumer support evaluation |
 | [`dev-container-profile/`](dev-container-profile/) | Development scaffold and acceptance contract for a build-time Profile composition demo |
