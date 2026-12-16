@@ -1,0 +1,79 @@
+name: Extension generator
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/extension-generator.yaml"
+      - "extension-generator/**"
+      - "kratix/manifests/promises/**"
+      - "crossplane/manifests/platform/xrd-*.yaml"
+      - "portable-profile/scripts/install-rc.sh"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/extension-generator.yaml"
+      - "extension-generator/**"
+      - "kratix/manifests/promises/**"
+      - "crossplane/manifests/platform/xrd-*.yaml"
+      - "portable-profile/scripts/install-rc.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The extensions repository commit whose semantic schema the generated extensions must match.
+  EXTENSIONS_REF: 8734ad0b96dfb23c179bcf72e77cf358f02dafd9
+
+jobs:
+  extension-generator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Only the semantic schema file is needed, so check out just that file.
+      - uses: actions/checkout@v7
+        with:
+          repository: runtimeconditions/extensions
+          ref: ${{ env.EXTENSIONS_REF }}
+          path: extensions
+          persist-credentials: false
+          sparse-checkout: |
+            tooling/extension-bindings/model/runtimeconditions.extension-semantic.schema.yaml
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: extension-generator/go.mod
+          cache-dependency-path: extension-generator/go.sum
+      - name: Install pinned rc-cli
+        run: |
+          rc_path="$(sh portable-profile/scripts/install-rc.sh)"
+          echo "RC_CLI=$rc_path" >> "$GITHUB_ENV"
+          # The end-to-end tests look for rc on PATH and are skipped without it.
+          dirname "$rc_path" >> "$GITHUB_PATH"
+      - name: Check formatting
+        working-directory: extension-generator
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Vet
+        working-directory: extension-generator
+        run: go vet ./...
+      - name: Test
+        working-directory: extension-generator
+        env:
+          RC_EXTENSIONS_DIR: ${{ github.workspace }}/extensions
+        run: |
+          set -o pipefail
+          go test -v ./... 2>&1 | tee "$RUNNER_TEMP/go-test.log"
+          # The rc and semantic schema tests skip themselves when their input is missing.
+          if grep -- '--- SKIP' "$RUNNER_TEMP/go-test.log"; then
+            echo "A test was skipped. rc or the extensions checkout is missing."
+            exit 1
+          fi
