@@ -1,0 +1,23 @@
+apiVersion: data.example.com/v1
+kind: Database
+metadata:
+  name: plain-crd-valid-orders-db
+  annotations:
+    runtimeconditions.io/profile: plain-crd-valid
+    runtimeconditions.io/condition: orders-db
+    runtimeconditions.io/extension: https://platform.example.com/extensions/data.example.com/database/0.3.0/runtimeconditions.extension.yaml
+spec:
+  engine: postgres
+  replicas: 3
+---
+apiVersion: data.example.com/v1
+kind: Database
+metadata:
+  name: plain-crd-valid-reports-db
+  annotations:
+    runtimeconditions.io/profile: plain-crd-valid
+    runtimeconditions.io/condition: reports-db
+    runtimeconditions.io/extension: https://platform.example.com/extensions/data.example.com/database/0.3.0/runtimeconditions.extension.yaml
+    runtimeconditions.io/optional: "true"
+spec:
+  engine: sqlite

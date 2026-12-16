@@ -1,0 +1,11 @@
+apiVersion: marketplace.example.com/v1alpha1
+kind: PostgreSQL
+metadata:
+  name: postgresql-valid-orders-db
+  annotations:
+    runtimeconditions.io/profile: postgresql-valid
+    runtimeconditions.io/condition: orders-db
+    runtimeconditions.io/extension: https://platform.example.com/extensions/marketplace.example.com/postgresql/1.0.0/runtimeconditions.extension.yaml
+spec:
+  env: prod
+  backupEnabled: true

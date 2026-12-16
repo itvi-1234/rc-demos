@@ -1,0 +1,10 @@
+apiVersion: platform.demoteam.io/v1alpha1
+kind: Redis
+metadata:
+  name: kratix-redis-valid-cache
+  annotations:
+    runtimeconditions.io/profile: kratix-redis-valid
+    runtimeconditions.io/condition: cache
+    runtimeconditions.io/extension: https://platform.example.com/extensions/platform.demoteam.io/redis/0.1.0/runtimeconditions.extension.yaml
+spec:
+  size: small

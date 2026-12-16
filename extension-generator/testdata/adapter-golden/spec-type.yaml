@@ -1,0 +1,11 @@
+apiVersion: net.example.com/v1
+kind: Network
+metadata:
+  name: spec-type-valid-edge
+  annotations:
+    runtimeconditions.io/profile: spec-type-valid
+    runtimeconditions.io/condition: edge
+    runtimeconditions.io/extension: https://platform.example.com/extensions/net.example.com/network/0.1.0/runtimeconditions.extension.yaml
+spec:
+  type: public
+  cidr: 10.0.0.0/16
