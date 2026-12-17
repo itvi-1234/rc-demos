@@ -851,9 +851,10 @@ Promises, the Crossplane XRDs, the `rc` install script or the workflow itself. I
 
 - installs the same pinned `rc` release as the other workflows, with its checksum, and puts it
   on `PATH`, so the end-to-end tests run
-- checks out the semantic schema file and `tooling/common` of the extensions repository at a
-  fixed commit and sets `RC_EXTENSIONS_DIR` to it. To move to a newer commit, change
-  `EXTENSIONS_REF` in the workflow.
+- checks out the semantic schema file and `tooling/common` from the default branch of the
+  extensions repository and sets `RC_EXTENSIONS_DIR` to it. So the generated extensions are
+  always checked against the current rules, and a new rule there shows up here as a failing
+  test.
 - sets up Python and installs the pinned packages of `tooling/common/requirements.txt`, so the
   catalog rules run
 - fails if `gofmt -l .` lists a file, then runs `go vet ./...` and `go test -v ./...`

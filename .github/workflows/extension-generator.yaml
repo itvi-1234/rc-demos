@@ -21,11 +21,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # The extensions repository commit whose semantic schema and catalog rules the generated
-  # extensions must follow.
-  EXTENSIONS_REF: 8734ad0b96dfb23c179bcf72e77cf358f02dafd9
-
 jobs:
   extension-generator:
     runs-on: ubuntu-latest
@@ -34,12 +29,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # Only the semantic schema file and the catalog rules in tooling/common are needed, so
-      # check out just those.
+      # The generated extensions must follow the current semantic schema and catalog rules of
+      # the extensions repository, so check out its default branch. Only the schema file and
+      # tooling/common are needed.
       - uses: actions/checkout@v7
         with:
           repository: runtimeconditions/extensions
-          ref: ${{ env.EXTENSIONS_REF }}
           path: extensions
           persist-credentials: false
           sparse-checkout: |
