@@ -12,15 +12,16 @@ import (
 )
 
 // Kubernetes reads a manifest as YAML 1.1 and turns it into JSON before it looks at it. So an
-// unquoted yes is the boolean true, 012 is the number 10, 2024-01-02 is a date that becomes the
-// text 2024-01-02T00:00:00Z, and a mapping key such as y becomes the text "true". The YAML library
+// unquoted yes is the boolean true, 012 is the number 10, a date such as 2024-01-02 stays the
+// text 2024-01-02, and a mapping key such as y becomes the text "true". The YAML library
 // of this tool reads some of these words in another way. readAsKubernetes rewrites a document so
 // that each value is what Kubernetes sees, written in plain JSON form, such as 16 for 0x10.
 
 // yamlFloat is how a YAML 1.1 float looks, once the _ separators are removed.
 var yamlFloat = regexp.MustCompile(`^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$`)
 
-// yamlDateFormats are the YAML 1.1 timestamps that Kubernetes reads as dates.
+// yamlDateFormats are the YAML 1.1 timestamps. Kubernetes keeps such a value as the text it is
+// written as, but YAML 1.1 readers take it for a date, so the output quotes it.
 var yamlDateFormats = []string{
 	"2006-1-2T15:4:5.999999999Z07:00",
 	"2006-1-2t15:4:5.999999999Z07:00",
@@ -55,8 +56,8 @@ func kubernetesScalar(value string) (tag, text string, ok bool) {
 		}
 		return "", "", false
 	}
-	if date, found := yamlDate(value); found {
-		return "!!str", date.Format(time.RFC3339Nano), true
+	if yamlDate(value) {
+		return "!!str", value, true
 	}
 	plain := strings.ReplaceAll(value, "_", "")
 	if number, err := strconv.ParseInt(plain, 0, 64); err == nil {
@@ -91,20 +92,20 @@ func jsonNumber(number float64) (string, string, bool) {
 	return "!!int", text, true
 }
 
-func yamlDate(value string) (time.Time, bool) {
+func yamlDate(value string) bool {
 	digits := 0
 	for digits < len(value) && value[digits] >= '0' && value[digits] <= '9' {
 		digits++
 	}
 	if digits != 4 || digits == len(value) || value[digits] != '-' {
-		return time.Time{}, false
+		return false
 	}
 	for _, format := range yamlDateFormats {
-		if date, err := time.Parse(format, value); err == nil {
-			return date, true
+		if _, err := time.Parse(format, value); err == nil {
+			return true
 		}
 	}
-	return time.Time{}, false
+	return false
 }
 
 // readAsKubernetes rewrites node in place, as Kubernetes reads it. It returns a note for each
@@ -167,8 +168,6 @@ func kubernetesKey(key *yaml.Node) (string, error) {
 		return key.Value, nil
 	case tag == "!!null":
 		return "", fmt.Errorf("line %d: the key %q is null for Kubernetes; put it in quotes", key.Line, key.Value)
-	case tag == "!!str":
-		return "", fmt.Errorf("line %d: the key %s is a date for Kubernetes, which it cannot use as a key; put it in quotes", key.Line, key.Value)
 	case tag == "!!float":
 		number, err := strconv.ParseFloat(text, 64)
 		if err != nil {

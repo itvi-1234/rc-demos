@@ -1,9 +1,0 @@
-# Written by extension-generator. extension-adapter reads it.
-extension: https://platform.example.com/extensions/storage.example.com/bucket/2.1.0/runtimeconditions.extension.yaml
-kind: storage.example.com.bucket
-source: kratix-promise
-resource:
-  group: storage.example.com
-  kind: Bucket
-  scope: Namespaced
-  versions: [v1beta1, v1]

@@ -1,5 +1,5 @@
 # Values that Kubernetes reads as YAML 1.1. When they are not quoted, yes and no are booleans,
-# the key y is the text "true", 0x10 and 012 are numbers and a date becomes a time in text.
+# the key y is the text "true", 0x10 and 012 are numbers, and a date stays the text it is.
 # The generator must read each value as Kubernetes does.
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition

@@ -1,1 +1,0 @@
-Kratix Promise sandbox, version v1: spec: the schema does not describe spec but keeps unknown fields, so interface allows any field

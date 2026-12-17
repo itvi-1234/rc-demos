@@ -1,9 +1,0 @@
-# Written by extension-generator. extension-adapter reads it.
-extension: https://platform.example.com/extensions/apps.example.com/webservice/0.1.0/runtimeconditions.extension.yaml
-kind: apps.example.com.webservice
-source: crossplane-xrd
-resource:
-  group: apps.example.com
-  kind: WebService
-  scope: Namespaced
-  versions: [v1alpha1]

@@ -1,9 +1,0 @@
-# Written by extension-generator. extension-adapter reads it.
-extension: https://platform.example.com/extensions/marketplace.example.com/postgresql/1.0.0/runtimeconditions.extension.yaml
-kind: marketplace.example.com.postgresql
-source: kratix-promise
-resource:
-  group: marketplace.example.com
-  kind: PostgreSQL
-  scope: Namespaced
-  versions: [v1alpha1]

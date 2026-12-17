@@ -3,53 +3,43 @@ package generate
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
+	sigsyaml "sigs.k8s.io/yaml"
 )
-
-var update = flag.Bool("update", false, "rewrite the golden files in testdata/golden")
 
 const testPrefix = "https://platform.example.com/extensions"
 
 // moduleRoot is the extension-generator folder, seen from this package.
 const moduleRoot = "../.."
 
-// goldenCases are the inputs whose output is kept in testdata/golden/<name>.
-var goldenCases = []struct {
-	name    string
-	inputs  []string // relative to moduleRoot
-	version string
-}{
-	{"kratix-redis", []string{"../kratix/manifests/promises/redis.yaml"}, ""},
-	{"kratix-application-release", []string{"../kratix/manifests/promises/application-release.yaml"}, ""},
-	{"crossplane-redis-cache", []string{"../crossplane/manifests/platform/xrd-redis-cache.yaml"}, "0.1.0"},
-	{"crossplane-application-release", []string{"../crossplane/manifests/platform/xrd-application-release.yaml"}, "0.1.0"},
-	{"postgresql-promise", []string{"testdata/inputs/postgresql-promise.yaml"}, ""},
-	{"multi-version-promise", []string{"testdata/inputs/multi-version-promise.yaml"}, ""},
-	{"nested-xrd", []string{"testdata/inputs/nested-xrd.yaml"}, "0.1.0"},
-	{"kubernetes-rules-xrd", []string{"testdata/inputs/kubernetes-rules-xrd.yaml"}, "1.2.3"},
-	{"multi-document", []string{"testdata/inputs/multi-document.yaml"}, "0.2.0"},
-	{"edge-cases-xrd", []string{"testdata/inputs/edge-cases-xrd.yaml"}, "0.1.0"},
-	{"free-form-promise", []string{"testdata/inputs/free-form-promise.yaml"}, ""},
-	{"yaml11-xrd", []string{"testdata/inputs/yaml11-xrd.yaml"}, "0.1.0"},
-	{"plain-crd", []string{"testdata/inputs/plain-crd.yaml"}, "0.3.0"},
-	{"spec-type-xrd", []string{"testdata/inputs/spec-type-xrd.yaml"}, "0.1.0"},
-	{"renamed-field-crd", []string{"testdata/inputs/renamed-field-crd.yaml"}, "0.1.0"},
+// generateCase runs the generator on one case of outputCases, as extension-generator does.
+func generateCase(t *testing.T, name string) Result {
+	t.Helper()
+	for _, c := range outputCases {
+		if c.name == name {
+			return generateOnce(t, c)
+		}
+	}
+	t.Fatalf("no case %s", name)
+	return Result{}
 }
 
-// goldenRenames are the --rename flags of a golden case.
-var goldenRenames = map[string][]Rename{
-	"spec-type-xrd":     {{Field: "type", To: "networkType"}},
-	"renamed-field-crd": {{Field: "type", To: "networkType"}},
+func generateOnce(t *testing.T, c outputCase) Result {
+	t.Helper()
+	result, err := Generate(readInputs(t, c.inputs...), Options{IDPrefix: testPrefix, Version: c.version, Renames: c.renames})
+	if err != nil {
+		t.Fatalf("%s: %v", c.name, err)
+	}
+	return result
 }
 
 func readInputs(t *testing.T, names ...string) []Input {
@@ -63,77 +53,6 @@ func readInputs(t *testing.T, names ...string) []Input {
 		inputs = append(inputs, Input{Name: name, Data: data})
 	}
 	return inputs
-}
-
-func generateCase(t *testing.T, name string) Result {
-	t.Helper()
-	for _, c := range goldenCases {
-		if c.name == name {
-			result, err := Generate(readInputs(t, c.inputs...), Options{IDPrefix: testPrefix, Version: c.version, Renames: goldenRenames[c.name]})
-			if err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-			return result
-		}
-	}
-	t.Fatalf("no golden case %s", name)
-	return Result{}
-}
-
-func TestGolden(t *testing.T) {
-	for _, c := range goldenCases {
-		t.Run(c.name, func(t *testing.T) {
-			result := generateCase(t, c.name)
-			want := map[string][]byte{}
-			for _, extension := range result.Extensions {
-				for name, data := range extension.Files() {
-					want[name] = data
-				}
-			}
-			if len(result.Warnings) > 0 {
-				want["warnings.txt"] = []byte(strings.Join(result.Warnings, "\n") + "\n")
-			}
-			dir := filepath.Join(moduleRoot, "testdata", "golden", c.name)
-			if *update {
-				if err := os.RemoveAll(dir); err != nil {
-					t.Fatal(err)
-				}
-				for name, data := range want {
-					target := filepath.Join(dir, filepath.FromSlash(name))
-					if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(target, data, 0o644); err != nil {
-						t.Fatal(err)
-					}
-				}
-				return
-			}
-			got := map[string][]byte{}
-			err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-				if err != nil || entry.IsDir() {
-					return err
-				}
-				relative, _ := filepath.Rel(dir, path)
-				data, err := os.ReadFile(path)
-				got[filepath.ToSlash(relative)] = data
-				return err
-			})
-			if err != nil {
-				t.Fatalf("%v (run go test ./internal/generate -update to write the golden files)", err)
-			}
-			for name, data := range want {
-				if !bytes.Equal(got[name], data) {
-					t.Errorf("%s differs from the golden file; run go test ./internal/generate -update and review the diff\n--- generated:\n%s", name, data)
-				}
-			}
-			for name := range got {
-				if _, ok := want[name]; !ok {
-					t.Errorf("golden file %s is no longer generated", name)
-				}
-			}
-		})
-	}
 }
 
 func TestRejectedInputs(t *testing.T) {
@@ -376,8 +295,8 @@ func TestSchemaBehaviour(t *testing.T) {
 		valid     bool
 	}
 	cases := []struct {
-		golden, interfaceType, kind string
-		checks                      []check
+		name, interfaceType, kind string
+		checks                    []check
 	}{
 		{"postgresql-promise", "v1alpha1", "marketplace.example.com.postgresql", []check{
 			{`{type: v1alpha1}`, true},
@@ -466,8 +385,8 @@ func TestSchemaBehaviour(t *testing.T) {
 		}},
 	}
 	for _, c := range cases {
-		t.Run(c.golden+"/"+c.interfaceType, func(t *testing.T) {
-			compiled := conditionSchema(t, generateCase(t, c.golden).Extensions[0], c.interfaceType)
+		t.Run(c.name+"/"+c.interfaceType, func(t *testing.T) {
+			compiled := conditionSchema(t, generateCase(t, c.name).Extensions[0], c.interfaceType)
 			for _, check := range c.checks {
 				var iface any
 				if err := yaml.Unmarshal([]byte(check.condition), &iface); err != nil {
@@ -509,8 +428,8 @@ func TestDescriptions(t *testing.T) {
 			}
 		}
 	}
-	for _, c := range goldenCases {
-		for _, extension := range generateCase(t, c.name).Extensions {
+	for _, c := range outputCases {
+		for _, extension := range generateOnce(t, c).Extensions {
 			var document map[string]any
 			if err := yaml.Unmarshal(extension.Data, &document); err != nil {
 				t.Fatal(err)
@@ -558,8 +477,8 @@ func TestSemanticSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := 0
-	for _, c := range goldenCases {
-		for _, extension := range generateCase(t, c.name).Extensions {
+	for _, c := range outputCases {
+		for _, extension := range generateOnce(t, c).Extensions {
 			var document any
 			if err := yaml.Unmarshal(extension.Data, &document); err != nil {
 				t.Fatal(err)
@@ -613,7 +532,7 @@ func TestReadAsKubernetes(t *testing.T) {
 		"or off. If left out, the platform uses true.",
 		"Size in GiB. If left out, the platform uses 16.",
 		"If left out, the platform uses 1000.",
-		"If left out, the platform uses 2024-01-02T00:00:00Z.",
+		"If left out, the platform uses 2024-01-02.",
 		"enum: [fifo, standard]\n",
 		`type: [string, "null"]`,
 	} {
@@ -638,6 +557,34 @@ func TestReadAsKubernetes(t *testing.T) {
 	} {
 		if !strings.Contains(warnings, want) {
 			t.Errorf("no warning with %q in:\n%s", want, warnings)
+		}
+	}
+
+	// Kubernetes keeps an unquoted date as text. The output quotes it, so that YAML 1.1 readers
+	// do not take it for a date.
+	if schema := string(result.Extensions[0].Schema); !strings.Contains(schema, `default: "2024-01-02"`+"\n") {
+		t.Errorf("kubernetes-schema.yaml has no quoted date default:\n%s", schema)
+	}
+	// A date can be a key too, and it stays the same text.
+	dateKey := strings.Replace(string(readInputs(t, "testdata/inputs/yaml11-xrd.yaml")[0].Data), "                y:\n", "                2024-01-02: {type: string}\n                y:\n", 1)
+	if dated, err := Generate([]Input{{Name: "date-key.yaml", Data: []byte(dateKey)}}, Options{IDPrefix: testPrefix, Version: "0.1.0"}); err != nil {
+		t.Errorf("a date key: %v", err)
+	} else {
+		if warnings := strings.Join(dated.Warnings, "\n"); len(dated.Warnings) != len(result.Warnings) || strings.Contains(warnings, "2024-01-02") {
+			t.Errorf("a date key changes the warnings:\n%s", warnings)
+		}
+		extension := dated.Extensions[0]
+		if !strings.Contains(string(extension.Data), "  - name: \"2024-01-02\"\n") || !strings.Contains(string(extension.Schema), "\"2024-01-02\":\n") {
+			t.Errorf("the date key is not the quoted text 2024-01-02:\n%s\n%s", extension.Data, extension.Schema)
+		}
+		var got struct {
+			Versions []servedVersion `json:"versions"`
+		}
+		if err := sigsyaml.Unmarshal(extension.Schema, &got); err != nil {
+			t.Fatal(err)
+		}
+		if want := servedSchemas(t, []byte(dateKey))["yaml11.example.org/switch"]; !reflect.DeepEqual(got.Versions, want) {
+			t.Errorf("kubernetes-schema.yaml with a date key:\n%s\nwant:\n%s", jsonText(t, got.Versions), jsonText(t, want))
 		}
 	}
 

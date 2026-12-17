@@ -1,9 +1,9 @@
 package adapt
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
-	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,11 +13,11 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
+	kubeyaml "k8s.io/apimachinery/pkg/util/yaml"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/runtimeconditions/rc-demos/extension-generator/internal/generate"
 )
-
-var update = flag.Bool("update", false, "rewrite the golden files in testdata/adapter-golden")
 
 const (
 	moduleRoot = "../.."
@@ -47,21 +47,57 @@ var catalogRuns = []struct {
 	{[]string{"testdata/inputs/spec-type-xrd.yaml"}, "0.1.0", []generate.Rename{{Field: "type", To: "networkType"}}},
 }
 
-// goldenCases are the valid profiles of testdata/profiles that use generated kinds, and the
-// Promise or XRD that each one asks for.
-var goldenCases = []struct {
-	name  string
-	input string
+// wantResource is a resource that extension-adapter must write, as Kubernetes reads it.
+type wantResource struct {
+	apiVersion, kind, name string
+	condition              string // the Condition, as the annotation names it
+	extension              string // the extension, below testPrefix
+	optional               bool
+	spec                   string // YAML
+}
+
+// profileCases are the valid profiles of testdata/profiles that use generated kinds, the Promise
+// or XRD that each one asks for, and the resources that extension-adapter writes for them.
+var profileCases = []struct {
+	name      string
+	input     string
+	resources []wantResource
 }{
-	{"kratix-redis", "../kratix/manifests/promises/redis.yaml"},
-	{"kratix-application-release", "../kratix/manifests/promises/application-release.yaml"},
-	{"crossplane-redis-cache", "../crossplane/manifests/platform/xrd-redis-cache.yaml"},
-	{"crossplane-application-release", "../crossplane/manifests/platform/xrd-application-release.yaml"},
-	{"postgresql", "testdata/inputs/postgresql-promise.yaml"},
-	{"edge-cases", "testdata/inputs/edge-cases-xrd.yaml"},
-	{"free-form", "testdata/inputs/free-form-promise.yaml"},
-	{"plain-crd", "testdata/inputs/plain-crd.yaml"},
-	{"spec-type", "testdata/inputs/spec-type-xrd.yaml"},
+	{"kratix-redis", "../kratix/manifests/promises/redis.yaml", []wantResource{{
+		"platform.demoteam.io/v1alpha1", "Redis", "kratix-redis-valid-cache", "cache", "platform.demoteam.io/redis/0.1.0", false,
+		"{size: small}"}}},
+	{"kratix-application-release", "../kratix/manifests/promises/application-release.yaml", []wantResource{{
+		"platform.demoteam.io/v1alpha1", "ApplicationRelease", "kratix-application-release-valid-app", "app", "platform.demoteam.io/applicationrelease/0.1.0", false,
+		`{image: "ghcr.io/example/request-logger:1.0.0", profile: request-logger}`}}},
+	{"crossplane-redis-cache", "../crossplane/manifests/platform/xrd-redis-cache.yaml", []wantResource{{
+		"crossplane.demoteam.io/v1alpha1", "RedisCache", "crossplane-redis-cache-valid-cache", "cache", "crossplane.demoteam.io/rediscache/0.1.0", false,
+		"{size: medium}"}}},
+	{"crossplane-application-release", "../crossplane/manifests/platform/xrd-application-release.yaml", []wantResource{{
+		"crossplane.demoteam.io/v1alpha1", "ApplicationRelease", "crossplane-application-release-valid-app", "app", "crossplane.demoteam.io/applicationrelease/0.1.0", false,
+		`{image: "ghcr.io/example/request-logger:1.0.0", profileRef: {name: request-logger},
+		  catalog: {configMapRef: {name: platform-api-catalog, namespace: platform-demo-system}}}`}}},
+	{"postgresql", "testdata/inputs/postgresql-promise.yaml", []wantResource{{
+		"marketplace.example.com/v1alpha1", "PostgreSQL", "postgresql-valid-orders-db", "orders-db", "marketplace.example.com/postgresql/1.0.0", false,
+		"{env: prod, backupEnabled: true}"}}},
+	// size is required in the XRD but has a default, so the Condition leaves it out, and so does
+	// the resource. "on" stays text and note stays null.
+	{"edge-cases", "testdata/inputs/edge-cases-xrd.yaml", []wantResource{{
+		"batch.example.com/v1", "Job", "edge-cases-valid-nightly", "nightly", "batch.example.com/job/0.1.0", false,
+		`{image: "report:1", app.kubernetes.io/tier: worker, logging: "on", note: null, backupRegion: eu-west-1,
+		  template: {apiVersion: v1, kind: ConfigMap, metadata: {name: report-settings}, data: {format: pdf}}}`}}},
+	{"free-form", "testdata/inputs/free-form-promise.yaml", []wantResource{{
+		"labs.example.com/v1", "Sandbox", "free-form-valid-lab", "lab", "labs.example.com/sandbox/0.4.0", false,
+		"{anything: 1, nested: {more: true}}"}}},
+	{"plain-crd", "testdata/inputs/plain-crd.yaml", []wantResource{
+		{"data.example.com/v1", "Database", "plain-crd-valid-orders-db", "orders-db", "data.example.com/database/0.3.0", false,
+			"{engine: postgres, replicas: 3}"},
+		{"data.example.com/v1", "Database", "plain-crd-valid-reports-db", "reports-db", "data.example.com/database/0.3.0", true,
+			"{engine: sqlite}"},
+	}},
+	// interface.networkType is spec.type.
+	{"spec-type", "testdata/inputs/spec-type-xrd.yaml", []wantResource{{
+		"net.example.com/v1", "Network", "spec-type-valid-edge", "edge", "net.example.com/network/0.1.0", false,
+		"{type: public, cidr: 10.0.0.0/16}"}}},
 }
 
 // writeCatalog runs the generator as extension-generator does and writes its files to dir.
@@ -118,32 +154,79 @@ func adaptFile(t *testing.T, catalog *Catalog, path string, options Options) Res
 	return result
 }
 
-func TestGolden(t *testing.T) {
+// TestOutput checks each resource that extension-adapter writes for the valid profiles, as
+// Kubernetes reads the written YAML.
+func TestOutput(t *testing.T) {
 	catalog := testCatalog(t)
-	for _, c := range goldenCases {
+	for _, c := range profileCases {
 		t.Run(c.name, func(t *testing.T) {
 			result := adaptFile(t, catalog, filepath.Join(moduleRoot, "testdata/profiles", c.name+"-valid.yaml"), Options{})
-			if len(result.Skipped) > 0 {
-				t.Errorf("skipped: %v", result.Skipped)
+			if len(result.Skipped) > 0 || len(result.Notes) > 0 {
+				t.Errorf("skipped %v, notes %v", result.Skipped, result.Notes)
 			}
-			golden := filepath.Join(moduleRoot, "testdata/adapter-golden", c.name+".yaml")
-			if *update {
-				if err := os.MkdirAll(filepath.Dir(golden), 0o755); err != nil {
+			profileName := c.name + "-valid"
+			if result.Profile != profileName {
+				t.Errorf("profile %s, want %s", result.Profile, profileName)
+			}
+			documents := kubernetesDocuments(t, result.Data)
+			if len(documents) != len(c.resources) || len(result.Resources) != len(c.resources) {
+				t.Fatalf("%d documents and %d resources, want %d:\n%s", len(documents), len(result.Resources), len(c.resources), result.Data)
+			}
+			for i, want := range c.resources {
+				extension := testPrefix + "/" + want.extension + "/runtimeconditions.extension.yaml"
+				// The keys are written out, so that a wrong key in the package constants shows up.
+				annotations := map[string]any{
+					"runtimeconditions.io/profile":   profileName,
+					"runtimeconditions.io/condition": want.condition,
+					"runtimeconditions.io/extension": extension,
+				}
+				if want.optional {
+					annotations["runtimeconditions.io/optional"] = "true"
+				}
+				var spec any
+				if err := sigsyaml.Unmarshal([]byte(want.spec), &spec); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(golden, result.Data, 0o644); err != nil {
-					t.Fatal(err)
+				wantDocument := map[string]any{
+					"apiVersion": want.apiVersion,
+					"kind":       want.kind,
+					// There is no namespace, so that "kubectl apply -n" decides.
+					"metadata": map[string]any{"name": want.name, "annotations": annotations},
+					"spec":     spec,
 				}
-				return
-			}
-			want, err := os.ReadFile(golden)
-			if err != nil {
-				t.Fatalf("%v (run go test ./internal/adapt -update to write the golden files)", err)
-			}
-			if !bytes.Equal(result.Data, want) {
-				t.Errorf("output differs from %s; run go test ./internal/adapt -update and review the diff\n--- got:\n%s", golden, result.Data)
+				if !reflect.DeepEqual(documents[i], wantDocument) {
+					t.Errorf("resource %d:\n%v\nwant:\n%v", i, documents[i], wantDocument)
+				}
+				written := result.Resources[i]
+				if written.Condition != want.condition || written.ConditionName != want.condition || written.APIVersion != want.apiVersion ||
+					written.Kind != want.kind || written.Name != want.name || written.Extension != extension || written.Optional != want.optional ||
+					written.Namespace != "" {
+					t.Errorf("resource %d: %+v", i, written)
+				}
 			}
 		})
+	}
+}
+
+// kubernetesDocuments reads every document of a YAML stream with the YAML library of Kubernetes,
+// so a value that YAML 1.1 reads in another way, such as an unquoted on, shows up.
+func kubernetesDocuments(t *testing.T, data []byte) []any {
+	t.Helper()
+	reader := kubeyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(data)))
+	var documents []any
+	for {
+		document, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			return documents
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var value any
+		if err := sigsyaml.Unmarshal(document, &value); err != nil {
+			t.Fatal(err)
+		}
+		documents = append(documents, value)
 	}
 }
 
@@ -151,7 +234,7 @@ func TestGolden(t *testing.T) {
 // kind name the platform API, and spec is valid for the spec schema of that version.
 func TestRoundTrip(t *testing.T) {
 	catalog := testCatalog(t)
-	for _, c := range goldenCases {
+	for _, c := range profileCases {
 		t.Run(c.name, func(t *testing.T) {
 			profilePath := filepath.Join(moduleRoot, "testdata/profiles", c.name+"-valid.yaml")
 			result := adaptFile(t, catalog, profilePath, Options{Namespace: "demo"})

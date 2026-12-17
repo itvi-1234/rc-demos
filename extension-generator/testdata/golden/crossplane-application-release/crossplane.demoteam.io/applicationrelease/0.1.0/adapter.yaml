@@ -1,9 +1,0 @@
-# Written by extension-generator. extension-adapter reads it.
-extension: https://platform.example.com/extensions/crossplane.demoteam.io/applicationrelease/0.1.0/runtimeconditions.extension.yaml
-kind: crossplane.demoteam.io.applicationrelease
-source: crossplane-xrd
-resource:
-  group: crossplane.demoteam.io
-  kind: ApplicationRelease
-  scope: Namespaced
-  versions: [v1alpha1]

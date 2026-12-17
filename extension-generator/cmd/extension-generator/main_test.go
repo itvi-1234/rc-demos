@@ -171,36 +171,6 @@ func TestEndToEndWithRC(t *testing.T) {
 	}
 }
 
-// TestGoldenDefinitionsWithRC has rc check every golden extension definition: rc checks each
-// extension that a profile lists, even when the profile has no conditions. The golden folders also
-// hold adapter.yaml and kubernetes-schema.yaml files, which rc must skip. It runs only when rc is on PATH.
-func TestGoldenDefinitionsWithRC(t *testing.T) {
-	rc, err := exec.LookPath("rc")
-	if err != nil {
-		t.Skip("rc is not on PATH")
-	}
-	golden := filepath.Join(moduleRoot, "testdata/golden")
-	definitions, err := filepath.Glob(filepath.Join(golden, "*/*/*/*/runtimeconditions.extension.yaml"))
-	if err != nil || len(definitions) == 0 {
-		t.Fatalf("no golden definitions: %v", err)
-	}
-	for _, definition := range definitions {
-		relative, _ := filepath.Rel(golden, definition)
-		id := prefix + "/" + filepath.ToSlash(relative[strings.Index(relative, string(filepath.Separator))+1:])
-		t.Run(relative, func(t *testing.T) {
-			profile := filepath.Join(t.TempDir(), "profile.yaml")
-			data := "apiVersion: runtimeconditions.io/v1alpha1\nkind: RuntimeConditionsProfile\nmetadata: {name: check}\n" +
-				"workload: {uri: https://example.com/workloads/check}\nextensions: [" + id + "]\nconditions: []\n"
-			if err := os.WriteFile(profile, []byte(data), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if output, err := exec.Command(rc, "profile", "validate", profile, "--catalog", golden).CombinedOutput(); err != nil {
-				t.Errorf("rc rejected %s: %v\n%s", id, err, output)
-			}
-		})
-	}
-}
-
 // expected reads the "# expect: <text>" line of an invalid profile.
 func expected(t *testing.T, path string) string {
 	t.Helper()

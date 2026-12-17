@@ -1,9 +1,0 @@
-# Written by extension-generator. extension-adapter reads it.
-extension: https://platform.example.com/extensions/messaging.example.com/queue/1.2.3/runtimeconditions.extension.yaml
-kind: messaging.example.com.queue
-source: crossplane-xrd
-resource:
-  group: messaging.example.com
-  kind: Queue
-  scope: Cluster
-  versions: [v1beta1]

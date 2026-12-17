@@ -1,1 +1,0 @@
-Kratix Promise bucket: version v1alpha1 is not served, so it gets no interface type
