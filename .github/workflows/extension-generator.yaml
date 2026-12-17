@@ -22,7 +22,8 @@ permissions:
   contents: read
 
 env:
-  # The extensions repository commit whose semantic schema the generated extensions must match.
+  # The extensions repository commit whose semantic schema and catalog rules the generated
+  # extensions must follow.
   EXTENSIONS_REF: 8734ad0b96dfb23c179bcf72e77cf358f02dafd9
 
 jobs:
@@ -33,7 +34,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # Only the semantic schema file is needed, so check out just that file.
+      # Only the semantic schema file and the catalog rules in tooling/common are needed, so
+      # check out just those.
       - uses: actions/checkout@v7
         with:
           repository: runtimeconditions/extensions
@@ -42,11 +44,18 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             tooling/extension-bindings/model/runtimeconditions.extension-semantic.schema.yaml
+            tooling/common/
           sparse-checkout-cone-mode: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: extension-generator/go.mod
           cache-dependency-path: extension-generator/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # The catalog rules need the pinned packages of the extensions repository.
+      - name: Install the packages of the catalog rules
+        run: python -m pip install --disable-pip-version-check --no-deps -r extensions/tooling/common/requirements.txt
       - name: Install pinned rc-cli
         run: |
           rc_path="$(sh portable-profile/scripts/install-rc.sh)"
@@ -69,10 +78,12 @@ jobs:
         working-directory: extension-generator
         env:
           RC_EXTENSIONS_DIR: ${{ github.workspace }}/extensions
+          RC_PYTHON: python
         run: |
           set -o pipefail
           go test -v ./... 2>&1 | tee "$RUNNER_TEMP/go-test.log"
-          # The rc and semantic schema tests skip themselves when their input is missing.
+          # The rc, semantic schema and catalog rule tests skip themselves when their input
+          # is missing.
           if grep -- '--- SKIP' "$RUNNER_TEMP/go-test.log"; then
             echo "A test was skipped. rc or the extensions checkout is missing."
             exit 1
