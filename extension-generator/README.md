@@ -244,7 +244,8 @@ quotes with the YAML 1.1 rules too:
   that schema. Two keys that become the same text are an error too.
 - Numbers are written in plain decimal form, as Kubernetes stores them: `012` is `10`,
   `0x10` is `16`, `1_000` is `1000` and `1e3` is `1000`.
-- A date such as `2024-01-02` becomes the text `2024-01-02T00:00:00Z`.
+- A date such as `2024-01-02` stays the text `2024-01-02`, as in Kubernetes. The output puts it
+  in quotes, so that YAML 1.1 readers do not take it for a date.
 
 A quoted `"true"` for `served`, `nullable` or an `x-kubernetes-*` flag is an error, as it is
 for Kubernetes. Strings such as `on`, `no` or `1:20` are quoted in the output of both tools,
@@ -728,13 +729,31 @@ in about a minute.
 go test ./...
 ```
 
-- Golden tests: every input under [`testdata/inputs`](testdata/inputs) and the four
-  Promises and XRDs of the Kratix and Crossplane demos have their expected extensions,
-  `adapter.yaml` and `kubernetes-schema.yaml` files under [`testdata/golden`](testdata/golden).
-  This includes a plain CRD, an XRD with a `spec.type` field, made with
+The tests do not compare the output with saved copies of it. They check the facts that matter
+in the output, and they run the validators that the output must pass.
+
+- Output checks: every input under [`testdata/inputs`](testdata/inputs) and the four Promises
+  and XRDs of the Kratix and Crossplane demos are one row of a table in
+  [`internal/generate/output_test.go`](internal/generate/output_test.go). For each extension,
+  the test checks:
+  - the output paths, the extension id and version, and the kind
+  - the interface types in order, and the interface fields of each type in order
+  - `fieldValues`, as field and values
+  - the schema of each interface type: its `required` list, every `enum`, every object with
+    `additionalProperties: false`, and keywords where the mapping is not plain, such as
+    `nullable`, `x-kubernetes-int-or-string`, an embedded object and a merge key
+  - the type of every property, and keywords such as `pattern` or `maxLength`, compared with
+    the same property in the input
+  - parts of the descriptions, such as the sentence about a default and a CEL rule in words
+  - `adapter.yaml`: source, group, kind, scope, versions and renames with their versions
+  - that `kubernetes-schema.yaml` holds the `openAPIV3Schema` of each served version, as the
+    YAML library of Kubernetes reads the input
+  - the exact list of warnings
+
+  The table includes a plain CRD, an XRD with a `spec.type` field, made with
   `--rename type=networkType`, and a CRD whose field is `networkType` in `v1` and `type` in
-  `v2`, so the rename applies to `v2` only. After a change, run `go test ./internal/generate -update` and
-  review the diff.
+  `v2`, so the rename applies to `v2` only. A second run on the same input must write the same
+  bytes. When you change the output on purpose, change the row of the table.
 - Rejected inputs, under [`testdata/errors`](testdata/errors): a `LegacyCluster` XRD, an
   `apiextensions.crossplane.io/v1` XRD, a Promise without `spec.api`, an unknown kind, a
   `spec.type` field without `--rename`, an XRD with no served version, a group that is not a
@@ -751,10 +770,10 @@ go test ./...
   Kubernetes rejects a whole-number default, such as `1e3`, on a field with
   `multipleOf: 0.5`, so the fixture keeps them on separate fields.
 - Schema tests check generated schemas against valid and invalid Conditions.
-- Adapter golden tests: each `-valid.yaml` profile in [`testdata/profiles`](testdata/profiles)
-  is turned into resources and compared with
-  [`testdata/adapter-golden`](testdata/adapter-golden). After a change, run
-  `go test ./internal/adapt -update` and review the diff.
+- Adapter output: each `-valid.yaml` profile in [`testdata/profiles`](testdata/profiles) that
+  uses a generated kind is turned into resources. The test reads them as Kubernetes does and
+  checks `apiVersion`, `kind`, `metadata.name`, that there is no `metadata.namespace`, the
+  annotations and `spec`, and that nothing is skipped.
 - Adapter round trip: each written resource is checked against the Promise, XRD or CRD
   itself. Its `apiVersion` and `kind` must name the API, and its `spec` must be valid for the
   schema of `spec` of that version. For the `spec.type` fixture, this proves that
@@ -800,14 +819,28 @@ go test ./...
   The catalog holds the `adapter.yaml` and `kubernetes-schema.yaml` files too, so this also
   checks that `rc` skips them.
   Each `-valid.yaml` profile must pass. Each `-invalid.yaml` profile must fail with the message in its `# expect:` line.
-  `rc` also checks every golden extension.
-- To also check the generated extensions against the extension semantic schema of the
-  [extensions](https://github.com/runtimeconditions/extensions) repository, point
-  `RC_EXTENSIONS_DIR` at a checkout of it. A relative path is read from the
-  `extension-generator` folder:
+  `rc profile validate` also checks every extension in the output table.
+- Rules of the [extensions](https://github.com/runtimeconditions/extensions) repository: point
+  `RC_EXTENSIONS_DIR` at a checkout of it, and the tests also check every extension in the
+  output table against:
+  - the extension semantic schema
+  - the catalog rules of `tooling/common/check_extension_pr.py`, such as a description of at
+    least 5 characters for each field and each schema property. The test puts each extension
+    in a catalog folder, `<group>/<kind>/releases/<version>`, and runs `check_extension` on it
+    with Python. The rule that `README.md` has usage and output examples is left out, because
+    the generator writes no `README.md`.
+
+  The catalog rules need Python with the packages of `tooling/common/requirements.txt`. Many
+  systems, such as Homebrew and Ubuntu, do not let `pip` install into their own Python, so put
+  the packages in a virtual environment and set `RC_PYTHON` to its `python`. Without
+  `RC_PYTHON`, the test uses `python3`. The test runs Python with `-I`, so packages that
+  `pip install --user` puts in your home folder are not found. A relative path in
+  `RC_EXTENSIONS_DIR` or `RC_PYTHON` is read from the `extension-generator` folder:
 
   ```sh
-  RC_EXTENSIONS_DIR=../../extensions go test ./...
+  python3 -m venv "$HOME/.venvs/rc-extensions"
+  "$HOME/.venvs/rc-extensions/bin/pip" install --no-deps -r ../../extensions/tooling/common/requirements.txt
+  RC_PYTHON="$HOME/.venvs/rc-extensions/bin/python" RC_EXTENSIONS_DIR=../../extensions go test ./...
   ```
 
 ### In CI
@@ -818,10 +851,13 @@ Promises, the Crossplane XRDs, the `rc` install script or the workflow itself. I
 
 - installs the same pinned `rc` release as the other workflows, with its checksum, and puts it
   on `PATH`, so the end-to-end tests run
-- checks out the semantic schema file of the extensions repository at a fixed commit and sets
-  `RC_EXTENSIONS_DIR` to it. To move to a newer commit, change `EXTENSIONS_REF` in the workflow.
+- checks out the semantic schema file and `tooling/common` of the extensions repository at a
+  fixed commit and sets `RC_EXTENSIONS_DIR` to it. To move to a newer commit, change
+  `EXTENSIONS_REF` in the workflow.
+- sets up Python and installs the pinned packages of `tooling/common/requirements.txt`, so the
+  catalog rules run
 - fails if `gofmt -l .` lists a file, then runs `go vet ./...` and `go test -v ./...`
-- fails if any test was skipped, so a missing `rc` or schema file cannot hide a test
+- fails if any test was skipped, so a missing `rc` or extensions checkout cannot hide a test
 
 It does not need a Kubernetes cluster: the Kubernetes checks run in the test process, and the
 apply tests use a fake client.
