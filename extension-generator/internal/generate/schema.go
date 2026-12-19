@@ -8,6 +8,9 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/runtimeconditions/rc-demos/extension-generator/internal/kube"
+	"github.com/runtimeconditions/rc-demos/extension-generator/internal/sourcemap"
 )
 
 // schemaOrder is the order of keywords in a generated JSON Schema object.
@@ -45,6 +48,10 @@ type schema map[string]*yaml.Node
 type enumValues struct {
 	path   string // such as interface.size or interface.ports[].protocol
 	values []string
+	place  sourcemap.Place // the enum in the input, for source links
+	key    *yaml.Node      // the key of the field in the input, for source links
+	// renamed tells that a rename changed the path, so the path also comes from the rename option.
+	renamed bool
 }
 
 // converter turns the OpenAPI v3 schema of a Kubernetes API into JSON Schema 2020-12.
@@ -53,6 +60,10 @@ type converter struct {
 	where    string // for warnings, such as "Kratix Promise redis, version v1alpha1"
 	warnings []string
 	enums    []enumValues
+	// rec records where each written node came from in text, the input. Both are nil when no
+	// source links are asked for.
+	rec  *sourcemap.Recorder
+	text *sourcemap.Text
 }
 
 // place says where a schema sits, for descriptions, warnings and field values.
@@ -61,6 +72,25 @@ type place struct {
 	valuePath string // the path in the Condition, or "" where field values cannot point
 	fallback  string // description to use when the schema has none
 	element   bool   // a list item or a map value, which cannot be left out on its own
+	// For source links: the schema object in the input, the key of the field it belongs to, and
+	// where the extra sentences for its description came from.
+	source sourcemap.Place
+	field  *yaml.Node
+	notes  []sourcemap.Place
+}
+
+// record records that the written node out came from places in the input.
+func (c *converter) record(out *yaml.Node, places ...sourcemap.Place) {
+	if c.rec != nil {
+		c.rec.Add(out, c.text.Targets(places...)...)
+	}
+}
+
+// node writes a converted schema object and records that it came from the schema object at source.
+func (c *converter) node(converted schema, source sourcemap.Place) *yaml.Node {
+	written := converted.node()
+	c.record(written, source)
+	return written
 }
 
 func (c *converter) warn(path, format string, args ...any) {
@@ -83,6 +113,7 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 			return nil, fmt.Errorf("%s: %s: the schema has $ref (line %d), but Kubernetes does not allow $ref in the schema of a CustomResourceDefinition; write the referenced schema out in full", c.where, at.path, in.Content[i].Line)
 		case copied[key]:
 			out[key] = clone(value)
+			c.record(out[key], sourcemap.Place{Key: in.Content[i], Value: value})
 		case !handled[key]:
 			c.warn(at.path, "dropped %s, which this tool does not know", key)
 		}
@@ -100,9 +131,11 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 	kubernetesType := scalar(in, "type")
 
 	var types []string
+	typePlaces := []sourcemap.Place{pair(in, "type")}
 	switch {
 	case intOrString:
 		types = []string{"integer", "string"}
+		typePlaces = append(typePlaces, pair(in, "x-kubernetes-int-or-string"))
 	case kubernetesType != "":
 		types = []string{kubernetesType}
 	}
@@ -114,6 +147,7 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 	}
 	if nullable && enum == nil && len(types) > 0 {
 		types = append(types, "null")
+		typePlaces = append(typePlaces, pair(in, "nullable"))
 	}
 	switch len(types) {
 	case 0:
@@ -122,6 +156,7 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 	default:
 		out["type"] = flowStrings(types...)
 	}
+	c.record(out["type"], typePlaces...)
 
 	if enum != nil {
 		values := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
@@ -147,8 +182,9 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 			}
 		}
 		out["enum"] = values
+		c.record(values, pair(in, "enum"))
 		if allStrings && len(stringsOnly) > 0 && at.valuePath != "" {
-			c.enums = append(c.enums, enumValues{path: at.valuePath, values: stringsOnly})
+			c.enums = append(c.enums, enumValues{path: at.valuePath, values: stringsOnly, place: pair(in, "enum"), key: at.field})
 		}
 	}
 
@@ -165,20 +201,26 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 		}
 		if exclusive {
 			out[bound[1]] = clone(value)
+			c.record(out[bound[1]], pair(in, bound[0]), pair(in, bound[1]))
 		} else {
 			out[bound[0]] = clone(value)
+			c.record(out[bound[0]], pair(in, bound[0]))
 		}
 	}
 
 	var notes []string
+	// noteSources are where the sentences in notes came from, for source links.
+	var noteSources []sourcemap.Place
 	switch listType := scalar(in, "x-kubernetes-list-type"); listType {
 	case "set":
 		out["uniqueItems"] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"}
+		c.record(out["uniqueItems"], pair(in, "x-kubernetes-list-type"))
 	case "map":
 		keys := stringList(get(in, "x-kubernetes-list-map-keys"))
 		if len(keys) > 0 {
 			notes = append(notes, fmt.Sprintf("Each item must have a different %s.", joinWords(keys)))
-			c.warn(at.path, "x-kubernetes-list-type map with keys %s cannot be checked by JSON Schema; the description says it", strings.Join(keys, ", "))
+			noteSources = append(noteSources, pair(in, "x-kubernetes-list-map-keys"))
+			c.warn(at.path, "x-kubernetes-list-type map with keys %s cannot be checked by JSON Schema; the description says it, and extension-adapter checks it", strings.Join(keys, ", "))
 		}
 	}
 
@@ -194,18 +236,27 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 			}
 		}
 	}
-	for _, item := range stringList(get(in, "required")) {
-		if get(get(get(in, "properties"), item), "default") == nil {
-			required.Content = append(required.Content, str(item))
+	if list := get(in, "required"); list != nil {
+		for _, item := range list.Content {
+			if get(get(get(in, "properties"), item.Value), "default") == nil {
+				written := str(item.Value)
+				c.record(written, sourcemap.Place{Value: item, Item: true})
+				required.Content = append(required.Content, written)
+			}
 		}
 	}
+	c.record(required, pair(in, "required"))
 
 	var mapping *yaml.Node
 	if properties := get(in, "properties"); properties != nil && properties.Kind == yaml.MappingNode {
 		mapping = &yaml.Node{Kind: yaml.MappingNode}
+		c.record(mapping, pair(in, "properties"))
 		for i := 0; i+1 < len(properties.Content); i += 2 {
 			name := properties.Content[i].Value
-			child := place{path: at.path + "." + name, fallback: fmt.Sprintf("Value for %s.%s of %s.", at.path, name, c.kind)}
+			child := place{
+				path: at.path + "." + name, fallback: fmt.Sprintf("Value for %s.%s of %s.", at.path, name, c.kind),
+				source: sourcemap.Place{Key: properties.Content[i], Value: properties.Content[i+1]}, field: properties.Content[i],
+			}
 			// A field values path uses . and [] as separators, so it cannot name such a field.
 			if at.valuePath != "" && !strings.ContainsAny(name, ".[]") {
 				child.valuePath = at.valuePath + "." + name
@@ -214,14 +265,19 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 			if err != nil {
 				return nil, err
 			}
-			mapping.Content = append(mapping.Content, str(name), converted.node())
+			// The key of the property points to the key alone, for the name of an interface field.
+			written := str(name)
+			c.record(written, sourcemap.Place{Value: properties.Content[i]})
+			mapping.Content = append(mapping.Content, written, c.node(converted, child.source))
 		}
 	}
 	if embedded {
 		// Kubernetes accepts apiVersion, kind and metadata in an embedded object even when the
 		// schema does not list them, and it needs apiVersion and kind.
+		embeddedPlace := pair(in, "x-kubernetes-embedded-resource")
 		if mapping == nil {
 			mapping = &yaml.Node{Kind: yaml.MappingNode}
+			c.record(mapping, embeddedPlace)
 		}
 		var added []*yaml.Node
 		for _, item := range []struct{ name, kind, description string }{
@@ -236,15 +292,21 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 			if item.kind == "string" {
 				property["minLength"] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "1"}
 			}
-			added = append(added, str(item.name), property.node())
+			written := property.node()
+			c.record(written, embeddedPlace)
+			added = append(added, str(item.name), written)
 		}
 		mapping.Content = append(added, mapping.Content...)
 		for _, name := range []string{"apiVersion", "kind"} {
 			if !slices.Contains(stringList(required), name) && get(get(get(in, "properties"), name), "default") == nil {
-				required.Content = append(required.Content, str(name))
+				written := str(name)
+				c.record(written, embeddedPlace)
+				required.Content = append(required.Content, written)
 			}
 		}
+		c.record(required, embeddedPlace)
 		notes = append(notes, "The value is a whole Kubernetes object: it must have apiVersion and kind, and it may have metadata.")
+		noteSources = append(noteSources, embeddedPlace)
 	}
 	if len(required.Content) > 0 {
 		out["required"] = required
@@ -255,18 +317,21 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 	switch additional := get(in, "additionalProperties"); {
 	case additional != nil && additional.Kind == yaml.ScalarNode:
 		out["additionalProperties"] = clone(additional)
+		c.record(out["additionalProperties"], pair(in, "additionalProperties"))
 	case additional != nil:
-		converted, err := c.convert(additional, place{path: at.path + ".*", element: true})
+		next := place{path: at.path + ".*", element: true, source: pair(in, "additionalProperties"), field: at.field}
+		converted, err := c.convert(additional, next)
 		if err != nil {
 			return nil, err
 		}
-		out["additionalProperties"] = converted.node()
+		out["additionalProperties"] = c.node(converted, next.source)
 	case kubernetesType == "object" && !preserve:
 		// Kubernetes drops or rejects fields that the schema does not list.
 		out["additionalProperties"] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"}
+		c.record(out["additionalProperties"], pair(in, "type"))
 	}
 	if items := get(in, "items"); items != nil {
-		next := place{path: at.path + "[]", element: true}
+		next := place{path: at.path + "[]", element: true, source: pair(in, "items"), field: at.field}
 		if at.valuePath != "" {
 			next.valuePath = at.valuePath + "[]"
 		}
@@ -274,7 +339,7 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 		if err != nil {
 			return nil, err
 		}
-		out["items"] = converted.node()
+		out["items"] = c.node(converted, next.source)
 	}
 	for _, keyword := range []string{"allOf", "anyOf", "oneOf"} {
 		list := get(in, keyword)
@@ -282,21 +347,24 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 			continue
 		}
 		sequence := &yaml.Node{Kind: yaml.SequenceNode}
+		c.record(sequence, pair(in, keyword))
 		for _, item := range list.Content {
-			converted, err := c.convert(item, place{path: at.path})
+			next := place{path: at.path, source: sourcemap.Place{Value: item, Item: true}}
+			converted, err := c.convert(item, next)
 			if err != nil {
 				return nil, err
 			}
-			sequence.Content = append(sequence.Content, converted.node())
+			sequence.Content = append(sequence.Content, c.node(converted, next.source))
 		}
 		out[keyword] = sequence
 	}
 	if not := get(in, "not"); not != nil {
-		converted, err := c.convert(not, place{path: at.path})
+		next := place{path: at.path, source: pair(in, "not")}
+		converted, err := c.convert(not, next)
 		if err != nil {
 			return nil, err
 		}
-		out["not"] = converted.node()
+		out["not"] = c.node(converted, next.source)
 	}
 
 	if rules := get(in, "x-kubernetes-validations"); rules != nil {
@@ -307,6 +375,7 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 			} else {
 				notes = append(notes, fmt.Sprintf("The platform also checks this rule: %s.", text))
 			}
+			noteSources = append(noteSources, sourcemap.Place{Value: rule, Item: true})
 			optional, _ := boolValue(rule, "optionalOldSelf")
 			c.warn(at.path, "x-kubernetes-validations rule %q %s", text, ruleNote(text, optional))
 		}
@@ -314,11 +383,15 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 	// A list item or a map value cannot be left out on its own, so its default gets no sentence.
 	if value := get(in, "default"); value != nil && !at.element {
 		notes = append(notes, "If left out, the platform uses "+describeValue(value)+".")
+		noteSources = append(noteSources, pair(in, "default"))
 	}
 
 	description := strings.TrimSpace(scalar(in, "description"))
+	descriptionSources := []sourcemap.Place{pair(in, "description")}
 	if description == "" {
 		description = at.fallback
+		// The fallback names the field, so it points to the key of the field.
+		descriptionSources = []sourcemap.Place{{Value: at.source.Key}}
 	}
 	parts := []string{}
 	for _, part := range append(append([]string{description}, notes...), extra...) {
@@ -334,6 +407,7 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 	}
 	if len(parts) > 0 {
 		out["description"] = str(strings.Join(parts, " "))
+		c.record(out["description"], append(append(descriptionSources, noteSources...), at.notes...)...)
 	}
 	return out, nil
 }
@@ -343,15 +417,19 @@ func (c *converter) convert(in *yaml.Node, at place, extra ...string) (schema, e
 // compares with the old value (oldSelf), which Kubernetes checks only when a resource changes.
 //
 // With optionalOldSelf: true, Kubernetes checks such a rule when a resource is created too, so
-// extension-adapter checks it.
+// extension-adapter checks it. A build that does not run CEL rules (the build tag slim) says so.
 func ruleNote(rule string, optionalOldSelf bool) string {
+	checks := "extension-adapter checks it"
+	if !kube.Runs(kube.CheckCEL) {
+		checks = "the normal build of extension-adapter checks it, but this build does not run CEL rules"
+	}
 	switch {
 	case strings.Contains(rule, "oldSelf") && optionalOldSelf:
-		return "cannot be checked by JSON Schema, so rc does not check it; the description says it. It uses oldSelf with optionalOldSelf: true, so Kubernetes also checks it when the resource is created, and extension-adapter checks it"
+		return "cannot be checked by JSON Schema, so rc does not check it; the description says it. It uses oldSelf with optionalOldSelf: true, so Kubernetes also checks it when the resource is created, and " + checks
 	case strings.Contains(rule, "oldSelf"):
 		return "cannot be checked by JSON Schema, so rc does not check it; the description says it. It uses oldSelf, so Kubernetes checks it only when the resource changes, and extension-adapter does not check it"
 	}
-	return "cannot be checked by JSON Schema, so rc does not check it; the description says it, and extension-adapter checks it"
+	return "cannot be checked by JSON Schema, so rc does not check it; the description says it, and " + checks
 }
 
 // matchesType is true when an enum value has one of the JSON Schema types.

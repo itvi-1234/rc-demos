@@ -12,9 +12,11 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/runtimeconditions/rc-demos/extension-generator/internal/adapt"
 	"github.com/runtimeconditions/rc-demos/extension-generator/internal/apply"
+	"github.com/runtimeconditions/rc-demos/extension-generator/internal/kube"
 )
 
 func main() {
@@ -40,6 +42,23 @@ named Condition whose resource is ready.
 Flags:
 `
 
+// checksLine is the part of usage that says what the adapter checks.
+const checksLine = "It checks each resource as the Kubernetes API server does,\nwith the CEL rules of the schema.\n"
+
+// usageText is usage, but a build without the Kubernetes API server code (the build tag slim)
+// says which checks it does not run.
+func usageText() string {
+	skipped := kube.SkippedChecks()
+	if len(skipped) == 0 {
+		return usage
+	}
+	text := "It checks each Condition\nagainst the JSON Schema of its extension, and each resource as the Kubernetes API\nserver does, but this build does not run these checks:\n"
+	for _, check := range skipped {
+		text += "  - " + string(check) + "\n"
+	}
+	return strings.Replace(usage, checksLine, text, 1)
+}
+
 // applyFlags are the flags that only work with --apply.
 var applyFlags = []string{"context", "kubeconfig", "wait", "environment"}
 
@@ -60,7 +79,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.DurationVar(&applyOptions.Wait, "wait", 0, "with --apply: how long to wait for the resources to be ready, such as 5m; default: 0, read the status once")
 	flags.StringVar(&applyOptions.Environment, "environment", "dev", "with --apply: spec.environment of each RuntimeConditionsFulfillment")
 	flags.Usage = func() {
-		fmt.Fprint(stderr, usage)
+		fmt.Fprint(stderr, usageText())
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {

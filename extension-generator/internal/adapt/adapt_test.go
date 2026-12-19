@@ -17,6 +17,7 @@ import (
 	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/runtimeconditions/rc-demos/extension-generator/internal/generate"
+	"github.com/runtimeconditions/rc-demos/extension-generator/internal/kube"
 )
 
 const (
@@ -377,7 +378,7 @@ func TestErrors(t *testing.T) {
 			"  - name: cache\n    kind: crossplane.demoteam.io.rediscache\n    interface:\n      type: v1alpha1\n      size: huge\n"),
 			Options{}, "condition cache: interface does not match the schema of kind crossplane.demoteam.io.rediscache, interface type v1alpha1: at '/interface/size': value must be one of 'small', 'medium', 'large'"},
 		{"name too long", profile(strings.Repeat("a", 60), redisExtension, redisCondition),
-			Options{}, "has 66 characters, but at most 63 are allowed, because Crossplane puts the name into label values; use a shorter Profile or Condition name"},
+			Options{}, "the resource name " + strings.Repeat("a", 40) + "… has 66 characters, but at most 63 are allowed, because the name is used in label values; use a shorter Profile or Condition name"},
 		{"no name left", profile(`"!!"`, redisExtension,
 			"  - name: '??'\n    kind: platform.demoteam.io.redis\n    interface: {type: v1alpha1}\n"),
 			Options{}, "give no resource name"},
@@ -425,16 +426,16 @@ func TestErrors(t *testing.T) {
 		// messages for the same resources in a server-side dry run.
 		{"CEL rule on spec", profile("demo", queueExtension,
 			"  - name: queue\n    kind: messaging.example.com.queue\n    interface: {type: v1beta1, minReplicas: 5, maxReplicas: 3}\n"),
-			Options{}, `condition queue: the Kubernetes API server would reject the Queue resource: spec: Invalid value: minReplicas must not be more than maxReplicas.`},
+			Options{}, `condition queue: the Kubernetes API server would reject the Queue resource: interface: Invalid value: minReplicas must not be more than maxReplicas.`},
 		{"CEL rule on a field", profile("demo", queueExtension,
 			"  - name: queue\n    kind: messaging.example.com.queue\n    interface: {type: v1beta1, retention: 30m}\n"),
-			Options{}, `condition queue: the Kubernetes API server would reject the Queue resource: spec.retention: Invalid value: "30m": failed rule: self.endsWith('h') || self.endsWith('d')`},
+			Options{}, `condition queue: the Kubernetes API server would reject the Queue resource: interface.retention: Invalid value: "30m": failed rule: self.endsWith('h') || self.endsWith('d')`},
 		{"CEL rule on the resource name", profile("a-profile-with-a-rather-long-name", queueExtension,
 			"  - name: messages\n    kind: messaging.example.com.queue\n    interface: {type: v1beta1}\n"),
 			Options{}, `condition messages: the Kubernetes API server would reject the Queue resource: <nil>: Invalid value: failed rule: self.metadata.name.size() <= 40`},
 		{"CEL rule of a plain CRD", profile("demo", "  - "+testPrefix+"/data.example.com/database:0.3.0\n",
 			"  - name: db\n    kind: data.example.com.database\n    interface: {type: v1, engine: sqlite, replicas: 2}\n"),
-			Options{}, `condition db: the Kubernetes API server would reject the Database resource: spec: Invalid value: An sqlite database has only one replica.`},
+			Options{}, `condition db: the Kubernetes API server would reject the Database resource: interface: Invalid value: An sqlite database has only one replica.`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -705,6 +706,54 @@ func TestYAML11Quoting(t *testing.T) {
 	}
 }
 
+// TestRuleText checks that a note shows the message of a rule first, short, and the rule after it.
+func TestRuleText(t *testing.T) {
+	long := strings.Repeat("x", maxMessage+20)
+	for _, c := range []struct {
+		rule kube.TransitionRule
+		want string
+	}{
+		{kube.TransitionRule{Rule: "self > 0"}, `"self > 0"`},
+		{kube.TransitionRule{Rule: "self > 0", Message: " must be more than 0. "}, `"must be more than 0" (self > 0)`},
+		{kube.TransitionRule{Rule: "self > 0", Message: long}, `"` + long[:maxMessage] + `…" (self > 0)`},
+		{kube.TransitionRule{Rule: "self > 0 &&\n  self < 9\n"}, `"self > 0 && self < 9"`},
+		{kube.TransitionRule{Rule: "self > 0 &&\n  self < 9\n", Message: "from 1 to 8"}, `"from 1 to 8" (self > 0 && self < 9)`},
+	} {
+		if got := ruleText(c.rule); got != c.want {
+			t.Errorf("ruleText(%+v) = %s, want %s", c.rule, got, c.want)
+		}
+	}
+}
+
+// TestInterfacePath checks that a field under spec in a Kubernetes message becomes the field of
+// the interface, with renames undone in the versions that have them.
+func TestInterfacePath(t *testing.T) {
+	adapter := &Adapter{Renames: []Rename{{InterfaceField: "networkType", SpecField: "type", Versions: []string{"v1"}}}}
+	for _, c := range []struct{ version, problem, want string }{
+		{"v1", "spec: Invalid value: too big", "interface: Invalid value: too big"},
+		{"v1", `spec.type[0].name: Invalid value: "x": spec.type[0].name in body must be of type email: "x"`, `interface.networkType[0].name: Invalid value: "x": interface.networkType[0].name in body must be of type email: "x"`},
+		{"v2", "spec.type: Required value", "interface.type: Required value"},
+		{"v1", "metadata.name: Invalid value: x", "metadata.name: Invalid value: x"},
+		{"v1", `unknown field "spec.x"`, `unknown field "spec.x"`},
+	} {
+		if got := adapter.interfacePath(c.version, c.problem); got != c.want {
+			t.Errorf("interfacePath(%s, %q) = %q, want %q", c.version, c.problem, got, c.want)
+		}
+	}
+}
+
+// TestEveryCondition checks that the error names the problems of every Condition, not only the first.
+func TestEveryCondition(t *testing.T) {
+	conditions := "  - name: one\n    kind: platform.demoteam.io.redis\n    interface: {type: v1beta1}\n" +
+		"  - name: two\n    kind: platform.demoteam.io.redis\n    interface: {size: small}\n"
+	_, err := Adapt("profile.yaml", profile("demo", redisExtension, conditions), testCatalog(t), Options{})
+	for _, want := range []string{`profile.yaml: condition one: interface.type "v1beta1" is not a version`, "; profile.yaml: condition two: interface.type is missing"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want %q", err, want)
+		}
+	}
+}
+
 // TestTransitionRule checks that a CEL rule with oldSelf is not checked, as Kubernetes checks it
 // only when a resource changes, and that the adapter says so.
 func TestTransitionRule(t *testing.T) {
@@ -716,8 +765,8 @@ func TestTransitionRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		`condition queue: did not check the rule "self == oldSelf" on spec.region of Queue v1beta1: it uses oldSelf, so Kubernetes checks it only when the resource changes, not when it is created`,
-		`condition queue-2: did not check the rule "self == oldSelf" on spec.region of Queue v1beta1: it uses oldSelf, so Kubernetes checks it only when the resource changes, not when it is created`,
+		`condition queue: did not check the rule "region cannot change" (self == oldSelf) on spec.region of Queue v1beta1: it uses oldSelf, so Kubernetes checks it only when the resource changes, not when it is created`,
+		`condition queue-2: did not check the rule "region cannot change" (self == oldSelf) on spec.region of Queue v1beta1: it uses oldSelf, so Kubernetes checks it only when the resource changes, not when it is created`,
 	}
 	if !reflect.DeepEqual(result.Notes, want) {
 		t.Errorf("notes %q, want %q", result.Notes, want)

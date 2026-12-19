@@ -1,7 +1,12 @@
+//go:build !slim
+
 // Package kube checks a schema and a resource with the code of the Kubernetes API server. It
 // follows the steps that the API server takes when a CustomResourceDefinition is created, and when
 // a resource of it is created: the structural schema, the OpenAPI checks, list types, embedded
 // objects and the CEL rules in x-kubernetes-validations.
+//
+// With the build tag slim, the package has the same API but runs none of the API server code; see
+// kube_slim.go and SkippedChecks.
 package kube
 
 import (
@@ -31,26 +36,8 @@ import (
 	"k8s.io/apiserver/pkg/cel/environment"
 )
 
-// Version is one served version of an API and its openAPIV3Schema as JSON.
-type Version struct {
-	Name   string
-	Schema []byte
-}
-
-// API is the group, kind and scope of an API, and its served versions.
-type API struct {
-	Group    string
-	Kind     string
-	Scope    string // Namespaced or Cluster
-	Versions []Version
-}
-
-// TransitionRule is a CEL rule that compares a value with its old value (oldSelf). Kubernetes
-// checks such a rule only when a resource changes, not when it is created.
-type TransitionRule struct {
-	Path string // such as spec.replicas
-	Rule string
-}
+// slim is true in the build that runs no Kubernetes API server code.
+const slim = false
 
 // Validator checks resources of one API as the Kubernetes API server does when they are created.
 type Validator struct {
@@ -157,7 +144,7 @@ func transitions(s *structuralschema.Structural, path string, root bool, found *
 					if where == "" {
 						where = "(root)"
 					}
-					*found = append(*found, TransitionRule{Path: where, Rule: rule.Rule})
+					*found = append(*found, TransitionRule{Path: where, Rule: rule.Rule, Message: rule.Message})
 				}
 			}
 		}
@@ -187,6 +174,18 @@ func (v *Validator) TransitionRules(version string) []TransitionRule {
 	if checked := v.versions[version]; checked != nil {
 		return checked.transitions
 	}
+	return nil
+}
+
+// UncheckedRules returns the CEL rules of a version that this build does not check. This build
+// runs the CEL rules, so there are none.
+func (v *Validator) UncheckedRules(version string) []TransitionRule {
+	return nil
+}
+
+// UncheckedFormats returns the formats of a version that this build does not check. This build
+// checks every format, so there are none.
+func (v *Validator) UncheckedFormats(version string) []FormatAt {
 	return nil
 }
 
@@ -233,12 +232,15 @@ func (v *Validator) Validate(version string, resource []byte) ([]string, error) 
 	errs = append(errs, apiservervalidation.ValidateCustomResource(nil, object, checked.schema)...)
 	errs = append(errs, schemaobjectmeta.Validate(ctx, nil, object, checked.structural, false)...)
 	errs = append(errs, structurallisttype.ValidateListSetsAndMaps(nil, checked.structural, object)...)
-	// The API server checks the CEL rules only when nothing more basic is wrong.
-	if blocking(errs) {
-		errs = append(errs, field.Invalid(nil, nil, "some validation rules were not checked because the object was invalid; correct the existing errors to complete validation"))
-	} else {
-		celErrs, _ := checked.cel.Validate(ctx, nil, checked.structural, object, nil, celconfig.RuntimeCELCostBudget)
-		errs = append(errs, celErrs...)
+	// The API server checks the CEL rules only when nothing more basic is wrong. A schema without
+	// CEL rules has no CEL validator, so then it adds no message about them.
+	if checked.cel != nil {
+		if blocking(errs) {
+			errs = append(errs, field.Invalid(nil, nil, "some validation rules were not checked because the object was invalid; correct the existing errors to complete validation"))
+		} else {
+			celErrs, _ := checked.cel.Validate(ctx, nil, checked.structural, object, nil, celconfig.RuntimeCELCostBudget)
+			errs = append(errs, celErrs...)
+		}
 	}
 	for _, err := range errs {
 		problems = append(problems, err.Error())

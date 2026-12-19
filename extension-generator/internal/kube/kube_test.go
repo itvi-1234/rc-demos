@@ -1,3 +1,5 @@
+//go:build !slim
+
 package kube
 
 import (
@@ -17,7 +19,7 @@ const testSchema = `{
         "key": {"type": "string", "format": "byte"},
         "template": {"type": "object", "x-kubernetes-embedded-resource": true, "x-kubernetes-preserve-unknown-fields": true},
         "zone": {"type": "string", "x-kubernetes-validations": [
-          {"rule": "self == oldSelf"},
+          {"rule": "self == oldSelf", "message": "zone cannot change."},
           {"rule": "oldSelf.hasValue() || self != 'none'", "message": "a new widget needs a zone", "optionalOldSelf": true}
         ]}
       }
@@ -81,7 +83,7 @@ func TestUnknownMetadataField(t *testing.T) {
 
 func TestTransitionRules(t *testing.T) {
 	got := testValidator(t).TransitionRules("v1")
-	if len(got) != 1 || got[0] != (TransitionRule{Path: "spec.zone", Rule: "self == oldSelf"}) {
+	if len(got) != 1 || got[0] != (TransitionRule{Path: "spec.zone", Rule: "self == oldSelf", Message: "zone cannot change."}) {
 		t.Errorf("got %v", got)
 	}
 }

@@ -1,0 +1,59 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: orders
+workload:
+  uri: https://services.example.com/orders
+extensions:
+  - https://platform.example.com/extensions/data.platform.demoteam.io/postgrescluster/2.3.0/runtimeconditions.extension.yaml
+conditions:
+  - name: main-db
+    kind: data.platform.demoteam.io.postgrescluster
+    interface:
+      type: v1beta1
+      engine:
+        version: "16"
+        extensions: [postgis, pgvector]
+      instances: 3
+      storage:
+        size: 50Gi
+        autoscale:
+          enabled: true
+          maxSize: 200Gi
+      resources:
+        cpu: 500m
+        memory: 4Gi
+      databases:
+        - name: orders
+          owner: app
+        - name: audit
+      users:
+        - name: admin
+          roles: [login, superuser]
+          passwordSecretRef:
+            name: orders-admin
+        - name: app
+          roles: [login]
+          passwordSecretRef:
+            name: orders-app
+      backup:
+        enabled: true
+        retentionDays: 30
+        s3:
+          bucket: orders-backups
+          endpoint: https://s3.eu-west-1.amazonaws.com
+      parameters:
+        work_mem: 64MB
+      network:
+        public: true
+        allowedCIDRs: [10.0.0.0/8]
+      tls:
+        mode: verify-full
+      notifications:
+        email: dba@example.com
+      expiresAt: "2027-06-30T00:00:00Z"
+  - name: old-db
+    kind: data.platform.demoteam.io.postgrescluster
+    interface:
+      type: v1alpha1
+      size: small

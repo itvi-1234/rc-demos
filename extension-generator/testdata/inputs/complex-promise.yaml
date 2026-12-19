@@ -1,0 +1,358 @@
+apiVersion: platform.kratix.io/v1alpha1
+kind: Promise
+metadata:
+  name: postgres
+  labels:
+    kratix.io/promise-version: v2.3.0
+spec:
+  destinationSelectors:
+    - matchLabels:
+        environment: dev
+        region: eu-west
+  requiredPromises:
+    - name: namespace
+      version: v1.0.0
+    - name: secrets
+      version: v0.4.2
+  dependencies:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: postgres-operator
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: postgres-defaults
+        namespace: postgres-operator
+      data:
+        max_connections: "200"
+        shared_buffers: 256MB
+  api:
+    apiVersion: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    metadata:
+      name: postgresclusters.data.platform.demoteam.io
+    spec:
+      group: data.platform.demoteam.io
+      scope: Namespaced
+      names:
+        kind: PostgresCluster
+        plural: postgresclusters
+        singular: postgrescluster
+        shortNames: [pgc]
+        categories: [databases]
+      versions:
+        # Old version: still served, but deprecated.
+        - name: v1alpha1
+          served: true
+          storage: false
+          deprecated: true
+          deprecationWarning: data.platform.demoteam.io/v1alpha1 PostgresCluster is deprecated; use v1beta1.
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  required: [size]
+                  properties:
+                    size:
+                      type: string
+                      enum: [small, medium, large]
+                      description: How big the database is.
+                    version:
+                      type: string
+                      enum: ["15", "16"]
+                      default: "15"
+                    backups:
+                      type: boolean
+                      default: true
+                status:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+          subresources:
+            status: {}
+
+        # Current version.
+        - name: v1beta1
+          served: true
+          storage: true
+          additionalPrinterColumns:
+            - name: Version
+              type: string
+              jsonPath: .spec.engine.version
+            - name: Instances
+              type: integer
+              jsonPath: .spec.instances
+            - name: Phase
+              type: string
+              jsonPath: .status.phase
+          subresources:
+            status: {}
+          schema:
+            openAPIV3Schema:
+              type: object
+              properties:
+                spec:
+                  type: object
+                  required: [engine, storage]
+                  x-kubernetes-validations:
+                    - rule: self.instances % 2 == 1
+                      message: instances must be an odd number, so that a majority can always be reached.
+                    - rule: "!has(self.network) || !self.network.public || (has(self.tls) && self.tls.mode == 'verify-full')"
+                      message: A public cluster needs tls.mode verify-full.
+                  properties:
+                    engine:
+                      type: object
+                      required: [version]
+                      description: The PostgreSQL engine.
+                      properties:
+                        version:
+                          type: string
+                          enum: ["15", "16", "17"]
+                          description: The major version of PostgreSQL.
+                          x-kubernetes-validations:
+                            - rule: self >= oldSelf
+                              message: The major version cannot go down.
+                        extensions:
+                          type: array
+                          maxItems: 20
+                          x-kubernetes-list-type: set
+                          description: PostgreSQL extensions to install.
+                          items:
+                            type: string
+                            enum: [postgis, pgvector, pg_stat_statements, timescaledb, uuid-ossp]
+                    instances:
+                      type: integer
+                      minimum: 1
+                      maximum: 9
+                      default: 3
+                      description: How many PostgreSQL servers run. One is the primary, the others are replicas.
+                    storage:
+                      type: object
+                      required: [size]
+                      x-kubernetes-validations:
+                        - rule: "!has(self.autoscale) || !self.autoscale.enabled || has(self.autoscale.maxSize)"
+                          message: autoscale.maxSize is required when autoscale is enabled.
+                      properties:
+                        size:
+                          type: string
+                          pattern: ^[1-9][0-9]*Gi$
+                          maxLength: 10
+                          description: The disk size of each server, such as 20Gi.
+                        class:
+                          type: string
+                          default: standard
+                          maxLength: 63
+                        autoscale:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              default: false
+                            maxSize:
+                              type: string
+                              pattern: ^[1-9][0-9]*Gi$
+                              maxLength: 10
+                    resources:
+                      type: object
+                      properties:
+                        cpu:
+                          x-kubernetes-int-or-string: true
+                          anyOf:
+                            - type: integer
+                            - type: string
+                          description: CPU for each server, such as 2 or 500m.
+                        memory:
+                          type: string
+                          pattern: ^[0-9]+(Mi|Gi)$
+                          default: 2Gi
+                    databases:
+                      type: array
+                      maxItems: 50
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys: [name]
+                      description: The databases to create.
+                      items:
+                        type: object
+                        required: [name]
+                        properties:
+                          name:
+                            type: string
+                            pattern: ^[a-z][a-z0-9_]{0,62}$
+                          owner:
+                            type: string
+                            maxLength: 63
+                          encoding:
+                            type: string
+                            enum: [UTF8, SQL_ASCII, LATIN1]
+                            default: UTF8
+                    users:
+                      type: array
+                      maxItems: 50
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys: [name]
+                      items:
+                        type: object
+                        required: [name]
+                        x-kubernetes-validations:
+                          - rule: "!has(self.roles) || !('superuser' in self.roles) || self.name == 'admin'"
+                            message: Only the user admin can be a superuser.
+                        properties:
+                          name:
+                            type: string
+                            pattern: ^[a-z][a-z0-9_]{0,62}$
+                          roles:
+                            type: array
+                            maxItems: 5
+                            x-kubernetes-list-type: set
+                            items:
+                              type: string
+                              enum: [login, createdb, createrole, replication, superuser]
+                          passwordSecretRef:
+                            type: object
+                            required: [name]
+                            properties:
+                              name:
+                                type: string
+                                maxLength: 253
+                              key:
+                                type: string
+                                default: password
+                    backup:
+                      type: object
+                      x-kubernetes-validations:
+                        - rule: "!self.enabled || has(self.s3)"
+                          message: An enabled backup needs s3.
+                      properties:
+                        enabled:
+                          type: boolean
+                          default: true
+                        schedule:
+                          type: string
+                          default: 0 3 * * *
+                          maxLength: 100
+                          description: When the backup runs, as a cron schedule.
+                        retentionDays:
+                          type: integer
+                          minimum: 1
+                          maximum: 365
+                          default: 7
+                        s3:
+                          type: object
+                          required: [bucket]
+                          properties:
+                            bucket:
+                              type: string
+                              pattern: ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$
+                            region:
+                              type: string
+                              default: eu-west-1
+                            endpoint:
+                              type: string
+                              format: uri
+                    maintenanceWindow:
+                      type: object
+                      properties:
+                        day:
+                          type: string
+                          enum: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]
+                          default: Sun
+                        startTime:
+                          type: string
+                          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                          default: "02:00"
+                        durationMinutes:
+                          type: integer
+                          minimum: 30
+                          maximum: 480
+                          default: 60
+                    parameters:
+                      type: object
+                      maxProperties: 50
+                      description: PostgreSQL settings, such as work_mem.
+                      additionalProperties:
+                        type: string
+                        maxLength: 100
+                    network:
+                      type: object
+                      properties:
+                        public:
+                          type: boolean
+                          default: false
+                        allowedCIDRs:
+                          type: array
+                          maxItems: 20
+                          x-kubernetes-list-type: set
+                          items:
+                            type: string
+                            format: cidr
+                    tls:
+                      type: object
+                      properties:
+                        mode:
+                          type: string
+                          enum: [disable, require, verify-full]
+                          default: require
+                    notifications:
+                      type: object
+                      properties:
+                        email:
+                          type: string
+                          format: email
+                        webhook:
+                          type: string
+                          format: uri
+                    expiresAt:
+                      type: string
+                      format: date-time
+                      description: When the platform deletes this cluster. Leave it out to keep it.
+                    podTemplate:
+                      type: object
+                      x-kubernetes-embedded-resource: true
+                      x-kubernetes-preserve-unknown-fields: true
+                      description: A Pod template that the platform merges into each server.
+                status:
+                  type: object
+                  properties:
+                    phase:
+                      type: string
+                    primary:
+                      type: string
+  workflows:
+    config:
+      pipelineNamespace: kratix-platform-system
+    promise:
+      configure:
+        - apiVersion: platform.kratix.io/v1alpha1
+          kind: Pipeline
+          metadata:
+            name: install-operator
+          spec:
+            containers:
+              - name: install
+                image: ghcr.io/demoteam/postgres-operator-install:v2.3.0
+    resource:
+      configure:
+        - apiVersion: platform.kratix.io/v1alpha1
+          kind: Pipeline
+          metadata:
+            name: create-cluster
+          spec:
+            containers:
+              - name: render
+                image: ghcr.io/demoteam/postgres-render:v2.3.0
+                env:
+                  - name: OPERATOR_NAMESPACE
+                    value: postgres-operator
+              - name: secrets
+                image: ghcr.io/demoteam/postgres-secrets:v2.3.0
+      delete:
+        - apiVersion: platform.kratix.io/v1alpha1
+          kind: Pipeline
+          metadata:
+            name: delete-cluster
+          spec:
+            containers:
+              - name: cleanup
+                image: ghcr.io/demoteam/postgres-cleanup:v2.3.0

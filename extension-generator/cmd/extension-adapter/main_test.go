@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/runtimeconditions/rc-demos/extension-generator/internal/apply"
 	"github.com/runtimeconditions/rc-demos/extension-generator/internal/apply/fakecluster"
 	"github.com/runtimeconditions/rc-demos/extension-generator/internal/generate"
+	"github.com/runtimeconditions/rc-demos/extension-generator/internal/kube"
 )
 
 const (
@@ -185,6 +187,21 @@ func TestErrorWritesNothing(t *testing.T) {
 	}
 }
 
+// TestYAMLErrorLine checks that a YAML syntax error names the line of the problem, counted from 1,
+// also when the parser of yaml.v3 finds it.
+func TestYAMLErrorLine(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "profile.yaml")
+	lines := []string{"apiVersion: runtimeconditions.io/v1alpha1", "kind: RuntimeConditionsProfile", "metadata:", "  name: shop", "conditions:", "  - name: queue", "    interface: [unclosed", "  - b: c", ""}
+	if err := os.WriteFile(profile, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("yaml: line %d: did not find expected ',' or ']'", slices.Index(lines, "    interface: [unclosed")+1)
+	code, stdout, stderr := runTool(t, "--profile", profile, "--catalog", catalog(t))
+	if code != 1 || stdout != "" || !strings.Contains(stderr, want) {
+		t.Errorf("exit code %d, stdout %q, stderr %q; want %q", code, stdout, stderr, want)
+	}
+}
+
 // TestCELRulesAndNotes checks that a CEL rule stops the tool, and that a rule it cannot check is
 // listed on stderr.
 func TestCELRulesAndNotes(t *testing.T) {
@@ -201,11 +218,11 @@ func TestCELRulesAndNotes(t *testing.T) {
 		return profile
 	}
 	code, stdout, stderr := runTool(t, "--profile", write(", minReplicas: 5, maxReplicas: 3"), "--catalog", catalogDir)
-	if code != 1 || stdout != "" || !strings.Contains(stderr, "error: ") || !strings.Contains(stderr, "the Kubernetes API server would reject the Queue resource: spec: Invalid value: minReplicas must not be more than maxReplicas.") {
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "error: ") || !strings.Contains(stderr, "the Kubernetes API server would reject the Queue resource: interface: Invalid value: minReplicas must not be more than maxReplicas.") {
 		t.Errorf("CEL rule: exit code %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 	code, stdout, stderr = runTool(t, "--profile", write(", region: eu"), "--catalog", catalogDir)
-	if code != 0 || !strings.Contains(stdout, "kind: Queue\n") || !strings.Contains(stderr, `note: condition queue: did not check the rule "self == oldSelf" on spec.region of Queue v1beta1`) {
+	if code != 0 || !strings.Contains(stdout, "kind: Queue\n") || !strings.Contains(stderr, `note: condition queue: did not check the rule "region cannot change" (self == oldSelf) on spec.region of Queue v1beta1`) {
 		t.Errorf("transition rule: exit code %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -375,4 +392,22 @@ func TestApply(t *testing.T) {
 			t.Errorf("exit code %d, stderr %q", code, stderr)
 		}
 	})
+}
+
+// TestUsageChecks checks that the usage text says what this build checks: the normal build runs
+// the Kubernetes checks, the build with the tag slim lists the checks it skips.
+func TestUsageChecks(t *testing.T) {
+	if !strings.Contains(usage, checksLine) {
+		t.Fatalf("usage has no %q", checksLine)
+	}
+	_, _, stderr := runTool(t, "--help")
+	full := len(kube.SkippedChecks()) == 0
+	if strings.Contains(stderr, checksLine) != full {
+		t.Errorf("full build %v, usage:\n%s", full, stderr)
+	}
+	for _, check := range kube.SkippedChecks() {
+		if !strings.Contains(stderr, string(check)) {
+			t.Errorf("usage does not name the skipped check %s:\n%s", check, stderr)
+		}
+	}
 }

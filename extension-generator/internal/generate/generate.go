@@ -9,11 +9,13 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/runtimeconditions/rc-demos/extension-generator/internal/kube"
+	"github.com/runtimeconditions/rc-demos/extension-generator/internal/sourcemap"
 )
 
 // DefinitionFile is the file name of every generated extension definition.
@@ -44,6 +46,9 @@ type Options struct {
 	// Renames give top-level spec fields another name under interface, such as spec.type, which
 	// would clash with interface.type.
 	Renames []Rename
+	// Links asks for the source links of each written file: which lines of the input each line
+	// came from. The playground uses them.
+	Links bool
 }
 
 // Rename gives a top-level spec field another name in a Condition.
@@ -100,7 +105,16 @@ type Extension struct {
 	SchemaPath string // path of the Kubernetes schemas below the output directory
 	Schema     []byte
 
-	renamed map[string][]string // spec fields that a rename applied to, and the versions where it did
+	// StarterType is the interface type that a new Condition should use: the storage version of
+	// the API, else the newest served version that is not deprecated, else the first one.
+	StarterType string
+
+	// Links are the source links of each file, by the same paths as Files, when Options.Links is
+	// set. Their targets are lines of the input ("input"), counted over the whole input text.
+	Links map[string][]sourcemap.Link
+
+	renamed    map[string][]string // spec fields that a rename applied to, and the versions where it did
+	linkErrors []error             // files whose links could not be made; the file then has no links
 }
 
 // Files returns every file of the extension by its path below the output directory.
@@ -129,10 +143,16 @@ func Generate(inputs []Input, options Options) (Result, error) {
 	}
 	var sources []source
 	var result Result
-	for _, input := range inputs {
+	for index, input := range inputs {
 		found, notes, err := readSources(input.Name, input.Data)
 		if err != nil {
 			return Result{}, err
+		}
+		if options.Links {
+			text := sourcemap.NewText("input", index, "", input.Data)
+			for i := range found {
+				found[i].text = text
+			}
 		}
 		sources = append(sources, found...)
 		result.Warnings = append(result.Warnings, notes...)
@@ -200,7 +220,10 @@ func build(found source, prefix string, options Options) (Extension, []string, e
 	relative := path.Join(found.group, lowerKind, version, DefinitionFile)
 	id := prefix + "/" + relative
 
-	g := &builder{source: found, kindName: kindName, renames: options.Renames, renamed: map[string][]string{}}
+	g := &builder{source: found, kindName: kindName, kindOption: options.Kind != "", versionOption: options.Version != "", renames: options.Renames, renamed: map[string][]string{}}
+	if options.Links {
+		g.rec = sourcemap.NewRecorder()
+	}
 	spec, err := g.spec()
 	if err != nil {
 		return Extension{}, nil, err
@@ -208,17 +231,34 @@ func build(found source, prefix string, options Options) (Extension, []string, e
 	// Check the schemas as the Kubernetes API server checks a CustomResourceDefinition, so that
 	// the extension never describes an API that Kubernetes would not take. The conversion above
 	// runs first, because its messages are easier to read.
-	schema, err := kubernetesSchemaData(found, id)
+	schemaDocument, schema, err := kubernetesSchemaData(g, id)
 	if err != nil {
 		return Extension{}, nil, err
+	}
+	idNode, versionNode := str(id), str(version)
+	g.recordID(idNode)
+	if g.versionOption {
+		g.rec.AddOptions(versionNode, "version")
+	} else {
+		g.record(versionNode, found.versionLabel)
+	}
+	lines := g.metadataDescription()
+	var texts []string
+	for _, line := range lines {
+		texts = append(texts, line.text)
+	}
+	descriptionNode := str(strings.Join(texts, "\n"))
+	for i, line := range lines {
+		g.rec.AddLine(descriptionNode, i+1, g.at(line.places...)...)
+		g.rec.AddLineOptions(descriptionNode, i+1, line.options...)
 	}
 	document := mapping(
 		"apiVersion", str("runtimeconditions.io/v1alpha1"),
 		"kind", str("RuntimeConditionsExtensionDefinition"),
 		"metadata", mapping(
-			"id", str(id),
-			"version", str(version),
-			"description", str(g.metadataDescription()),
+			"id", idNode,
+			"version", versionNode,
+			"description", descriptionNode,
 		),
 		"spec", spec,
 	)
@@ -226,16 +266,33 @@ func build(found source, prefix string, options Options) (Extension, []string, e
 	if err != nil {
 		return Extension{}, nil, err
 	}
-	adapter, err := adapterData(found, id, kindName, g.renames, g.renamed)
+	adapterDocument, adapter, err := adapterData(g, id)
 	if err != nil {
 		return Extension{}, nil, err
 	}
-	return Extension{
+	extension := Extension{
 		Path: relative, ID: id, Kind: kindName, Data: data,
 		AdapterPath: path.Join(path.Dir(relative), AdapterFile), Adapter: adapter,
 		SchemaPath: path.Join(path.Dir(relative), KubernetesSchemaFile), Schema: schema,
-		renamed: g.renamed,
-	}, g.warnings, nil
+		StarterType: found.starterVersion(), renamed: g.renamed,
+	}
+	if g.rec != nil {
+		extension.Links = map[string][]sourcemap.Link{}
+		for _, file := range []struct {
+			path     string
+			document *yaml.Node
+			data     []byte
+		}{{extension.Path, document, data}, {extension.AdapterPath, adapterDocument, adapter}, {extension.SchemaPath, schemaDocument, schema}} {
+			links, err := g.rec.Links([]*yaml.Node{file.document}, file.data, found.text)
+			if err != nil {
+				// A file whose links cannot be made gets none, rather than wrong ones.
+				extension.linkErrors = append(extension.linkErrors, fmt.Errorf("%s: %w", file.path, err))
+				links = nil
+			}
+			extension.Links[file.path] = links
+		}
+	}
+	return extension, g.warnings, nil
 }
 
 func encode(document *yaml.Node) ([]byte, error) {
@@ -278,27 +335,39 @@ func KubernetesAPI(data []byte) (extension string, versions []kube.Version, err 
 
 // kubernetesSchemaData checks the schema of every served version as the Kubernetes API server
 // checks a CustomResourceDefinition, and writes the schemas as they are for extension-adapter.
-func kubernetesSchemaData(found source, id string) ([]byte, error) {
+// It returns the written document and its text.
+//
+// The schemas are copied with clone, which keeps the line and column of each node, so the lines
+// below openAPIV3Schema get their source links with no recorded origin.
+func kubernetesSchemaData(g *builder, id string) (*yaml.Node, []byte, error) {
+	found := g.source
 	versions := &yaml.Node{Kind: yaml.SequenceNode}
 	for _, version := range found.versions {
-		versions.Content = append(versions.Content, mapping("name", str(version.name), "openAPIV3Schema", clone(version.schema)))
+		name, schema := str(version.name), clone(version.schema)
+		g.record(name, versionName(version))
+		g.record(schema, sourcemap.Place{Key: version.schemaKey, Value: version.schema})
+		item := mapping("name", name, "openAPIV3Schema", schema)
+		g.record(item, versionItem(version))
+		versions.Content = append(versions.Content, item)
 	}
-	document := mapping("extension", str(id), "versions", versions)
+	idNode := str(id)
+	g.recordID(idNode)
+	document := mapping("extension", idNode, "versions", versions)
 	document.HeadComment = fmt.Sprintf("Written by extension-generator. extension-adapter reads it.\n"+
 		"The openAPIV3Schema of each served version of the %s %s, as Kubernetes reads it.\n"+
 		"extension-adapter checks each resource against it, as the Kubernetes API server does.", found.from, found.name)
 	data, err := encode(document)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	_, schemas, err := KubernetesAPI(data)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err := kube.New(kube.API{Group: found.group, Kind: found.kind, Scope: found.scope, Versions: schemas}); err != nil {
-		return nil, fmt.Errorf("%s: %s %s: %w", found.origin, found.from, found.name, err)
+		return nil, nil, fmt.Errorf("%s: %s %s: %w", found.origin, found.from, found.name, err)
 	}
-	return data, nil
+	return document, data, nil
 }
 
 // Source values in an adapter description.
@@ -308,10 +377,12 @@ const (
 	AdapterSourceCRD     = "crd"
 )
 
-// adapterData writes the adapter description: which platform resource a Condition of kindName
-// becomes, and which interface fields have another name under spec.
+// adapterData writes the adapter description: which platform resource a Condition of the kind
+// becomes, and which interface fields have another name under spec. It returns the written
+// document and its text.
 // A rename applies only in the versions that have the field, so adapter.yaml lists them.
-func adapterData(found source, id, kindName string, renames []Rename, renamed map[string][]string) ([]byte, error) {
+func adapterData(g *builder, id string) (*yaml.Node, []byte, error) {
+	found := g.source
 	from := AdapterSourcePromise
 	switch found.from {
 	case sourceXRD:
@@ -319,37 +390,67 @@ func adapterData(found source, id, kindName string, renames []Rename, renamed ma
 	case sourceCRD:
 		from = AdapterSourceCRD
 	}
+	// The list points to the name of each version it holds, not to the whole versions list of the
+	// input, which also has the versions that are not served and every schema.
 	versions := flowStrings()
 	for _, version := range found.versions {
-		versions.Content = append(versions.Content, str(version.name))
+		name := str(version.name)
+		g.record(name, versionName(version))
+		g.record(versions, versionName(version))
+		versions.Content = append(versions.Content, name)
 	}
+	idNode, kindNode, sourceNode := str(id), str(g.kindName), str(from)
+	g.recordID(idNode)
+	g.recordKind(kindNode)
+	g.record(sourceNode, pair(found.root, "apiVersion"), pair(found.root, "kind"))
+	groupNode, resourceKind, scopeNode := str(found.group), str(found.kind), str(found.scope)
+	g.record(groupNode, g.groupPlace())
+	g.record(resourceKind, g.kindPlace())
+	// An XRD that leaves out its scope is Namespaced; that line then has no link.
+	g.record(scopeNode, pair(found.spec, "scope"))
 	document := mapping(
-		"extension", str(id),
-		"kind", str(kindName),
-		"source", str(from),
+		"extension", idNode,
+		"kind", kindNode,
+		"source", sourceNode,
 		"resource", mapping(
-			"group", str(found.group),
-			"kind", str(found.kind),
-			"scope", str(found.scope),
+			"group", groupNode,
+			"kind", resourceKind,
+			"scope", scopeNode,
 			"versions", versions,
 		),
 	)
 	list := &yaml.Node{Kind: yaml.SequenceNode}
-	for _, rename := range renames {
-		if len(renamed[rename.Field]) == 0 {
+	for _, rename := range g.renames {
+		if len(g.renamed[rename.Field]) == 0 {
 			continue
 		}
 		in := flowStrings()
-		for _, version := range renamed[rename.Field] {
-			in.Content = append(in.Content, str(version))
+		var fields []sourcemap.Place
+		for _, version := range g.renamed[rename.Field] {
+			name := str(version)
+			for _, served := range found.versions {
+				if served.name == version {
+					g.record(name, versionName(served))
+					fields = append(fields, specProperty(served, rename.Field))
+				}
+			}
+			in.Content = append(in.Content, name)
 		}
-		list.Content = append(list.Content, mapping("interfaceField", str(rename.To), "specField", str(rename.Field), "versions", in))
+		interfaceField, specField := str(rename.To), str(rename.Field)
+		g.rec.AddOptions(interfaceField, "rename")
+		g.record(specField, fields...)
+		g.rec.AddOptions(specField, "rename")
+		item := mapping("interfaceField", interfaceField, "specField", specField, "versions", in)
+		g.record(item, fields...)
+		g.rec.AddOptions(item, "rename")
+		list.Content = append(list.Content, item)
 	}
 	if len(list.Content) > 0 {
 		document.Content = append(document.Content, str("renames"), list)
 	}
 	document.HeadComment = "Written by extension-generator. extension-adapter reads it."
-	return encode(document)
+	data, err := encode(document)
+	return document, data, err
 }
 
 // builder makes the spec of one extension.
@@ -360,6 +461,75 @@ type builder struct {
 	renamed  map[string][]string // spec fields that a rename applied to, and the versions where it did
 	warnings []string
 	required map[string][]string // required interface fields by version
+
+	kindOption    bool                // the kind name came from the Kind option
+	versionOption bool                // the version came from the Version option
+	rec           *sourcemap.Recorder // records source links; nil when none are asked for
+}
+
+// at returns the lines of places in the input.
+func (g *builder) at(places ...sourcemap.Place) []sourcemap.Target {
+	if g.rec == nil {
+		return nil
+	}
+	return g.source.text.Targets(places...)
+}
+
+// record records that the written node out came from places in the input.
+func (g *builder) record(out *yaml.Node, places ...sourcemap.Place) {
+	g.rec.Add(out, g.at(places...)...)
+}
+
+// groupPlace is spec.group in the input.
+func (g *builder) groupPlace() sourcemap.Place {
+	return pair(g.source.spec, "group")
+}
+
+// kindPlace is spec.names.kind in the input.
+func (g *builder) kindPlace() sourcemap.Place {
+	return pair(get(g.source.spec, "names"), "kind")
+}
+
+// recordKind records where the kind name of the Condition came from: the group and kind of the
+// API, or the Kind option.
+func (g *builder) recordKind(out *yaml.Node) {
+	if g.kindOption {
+		g.rec.AddOptions(out, "kind")
+		return
+	}
+	g.record(out, g.groupPlace(), g.kindPlace())
+}
+
+// recordID records where the extension id came from: the ID prefix option, the group and kind of
+// the API, and the version label or the Version option.
+func (g *builder) recordID(out *yaml.Node) {
+	g.record(out, g.groupPlace(), g.kindPlace())
+	g.rec.AddOptions(out, "idPrefix")
+	if g.versionOption {
+		g.rec.AddOptions(out, "version")
+	} else {
+		g.record(out, g.source.versionLabel)
+	}
+}
+
+// versionItem is the item of spec.versions of a version in the input.
+func versionItem(version apiVersion) sourcemap.Place {
+	return sourcemap.Place{Value: version.node, Item: true}
+}
+
+// versionName is the name of a version in the input.
+func versionName(version apiVersion) sourcemap.Place {
+	return pair(version.node, "name")
+}
+
+// specSchema is the schema of spec of a version in the input, or nil when it has none.
+func specSchema(version apiVersion) *yaml.Node {
+	return get(get(version.schema, "properties"), "spec")
+}
+
+// specProperty is the key of a top-level field of spec of a version in the input, without its schema.
+func specProperty(version apiVersion, field string) sourcemap.Place {
+	return sourcemap.Place{Value: pair(get(specSchema(version), "properties"), field).Key}
 }
 
 // renameOf returns the interface name of a top-level spec field, or "" when it keeps its name.
@@ -385,42 +555,79 @@ func (g *builder) spec() (*yaml.Node, error) {
 	g.required = map[string][]string{}
 
 	var kindDescription string
+	var kindDescriptionPlace sourcemap.Place
 	for _, version := range g.source.versions {
 		if kindDescription == "" {
 			kindDescription = strings.TrimSpace(scalar(version.schema, "description"))
+			kindDescriptionPlace = pair(version.schema, "description")
 		}
 	}
-	kinds.Content = append(kinds.Content, mapping("name", str(g.kindName), "description", str(g.kindDescription(kindDescription))))
+	kind := mapping("name", str(g.kindName), "description", str(g.kindDescription(kindDescription)))
+	g.record(kind, g.groupPlace(), g.kindPlace())
+	g.recordKind(get(kind, "name"))
+	g.record(get(kind, "description"), kindDescriptionPlace, g.groupPlace(), g.kindPlace(), pair(get(g.source.root, "metadata"), "name"))
+	kinds.Content = append(kinds.Content, kind)
 
 	for _, version := range g.source.versions {
 		c := &converter{kind: g.source.kind, where: fmt.Sprintf("%s, version %s", g.what(), version.name)}
+		if g.rec != nil {
+			c.rec, c.text = g.rec, g.source.text
+		}
 		interfaceSchema, fields, err := g.interfaceSchema(c, version)
 		if err != nil {
 			return nil, err
 		}
 		g.warnings = append(g.warnings, c.warnings...)
-		interfaceTypes.Content = append(interfaceTypes.Content, mapping(
+		interfaceType := mapping(
 			"name", str(version.name),
 			"targetKind", str(g.kindName),
 			"description", str(g.interfaceTypeDescription(version.name)),
-		))
+		)
+		g.record(interfaceType, versionItem(version))
+		g.record(get(interfaceType, "name"), versionName(version))
+		g.recordKind(get(interfaceType, "targetKind"))
+		g.record(get(interfaceType, "description"), versionName(version), pair(specSchema(version), "required"))
+		if g.renamesRequired(version.name) {
+			g.rec.AddOptions(get(interfaceType, "description"), "rename")
+		}
+		interfaceTypes.Content = append(interfaceTypes.Content, interfaceType)
 		for _, field := range fields {
-			interfaceFields.Content = append(interfaceFields.Content, mapping(
+			item := mapping(
 				"name", str(field.name),
 				"targetKind", str(g.kindName),
 				"targetType", str(version.name),
 				"description", str(field.description),
-			))
+			)
+			// The converter recorded where the property and its description came from. The name
+			// stands for the whole property, so it points to the whole property block too.
+			g.rec.Copy(item, field.value)
+			g.rec.Copy(get(item, "name"), field.value)
+			g.recordKind(get(item, "targetKind"))
+			g.record(get(item, "targetType"), versionName(version))
+			g.rec.Copy(get(item, "description"), get(field.value, "description"))
+			interfaceFields.Content = append(interfaceFields.Content, item)
 		}
 		for _, enum := range c.enums {
-			fieldValues.Content = append(fieldValues.Content, mapping(
+			key := sourcemap.Place{Value: enum.key}
+			item := mapping(
 				"field", str(enum.path),
 				"targetKind", str(g.kindName),
 				"targetType", str(version.name),
 				"values", flowStrings(enum.values...),
-			))
+			)
+			g.record(item, enum.place, key)
+			g.record(get(item, "field"), key)
+			if enum.renamed {
+				g.rec.AddOptions(get(item, "field"), "rename")
+			}
+			g.recordKind(get(item, "targetKind"))
+			g.record(get(item, "targetType"), versionName(version))
+			g.record(get(item, "values"), enum.place)
+			fieldValues.Content = append(fieldValues.Content, item)
 		}
-		schemas.Content = append(schemas.Content, mapping(
+		kindSchema := mapping("const", str(g.kindName), "description", str("Always "+g.kindName+"."))
+		g.recordKind(kindSchema)
+		item := mapping(
 			"id", str(strings.ReplaceAll(g.kindName, ".", "-")+"-"+version.name),
 			"appliesToKind", str(g.kindName),
 			"appliesToInterfaceType", str(version.name),
@@ -430,11 +637,25 @@ func (g *builder) spec() (*yaml.Node, error) {
 				"type", str("object"),
 				"required", flowStrings("kind", "interface"),
 				"properties", mapping(
-					"kind", mapping("const", str(g.kindName), "description", str("Always "+g.kindName+".")),
+					"kind", kindSchema,
 					"interface", interfaceSchema,
 				),
 			),
-		))
+		)
+		// The generator writes the top of each schema itself. It stands for the openAPIV3Schema of
+		// the version, so its lines point to the line of that key only.
+		schemaKey := sourcemap.Place{Key: version.schemaKey, Value: version.schema, Line: true}
+		for _, key := range []string{"$schema", "type", "required", "properties"} {
+			g.record(get(get(item, "schema"), key), schemaKey)
+		}
+		g.record(item, versionItem(version))
+		g.recordKind(get(item, "id"))
+		g.record(get(item, "id"), versionName(version))
+		g.recordKind(get(item, "appliesToKind"))
+		g.record(get(item, "appliesToInterfaceType"), versionName(version))
+		g.record(get(item, "description"), versionName(version))
+		g.record(get(item, "schema"), sourcemap.Place{Key: version.schemaKey, Value: version.schema})
+		schemas.Content = append(schemas.Content, item)
 	}
 
 	spec := mapping("kinds", kinds, "interfaceTypes", interfaceTypes)
@@ -451,14 +672,17 @@ func (g *builder) spec() (*yaml.Node, error) {
 type field struct {
 	name        string
 	description string
+	key, value  *yaml.Node // the written key and schema of the property, for source links
 }
 
 // interfaceSchema converts spec of one version into the schema of interface, and lists its fields.
 func (g *builder) interfaceSchema(c *converter, version apiVersion) (*yaml.Node, []field, error) {
 	root := version.schema
 	var rootRules []string
+	var rulePlaces []sourcemap.Place
 	if rules := get(root, "x-kubernetes-validations"); rules != nil {
 		for _, rule := range rules.Content {
+			rulePlaces = append(rulePlaces, sourcemap.Place{Value: rule, Item: true})
 			text := scalar(rule, "rule")
 			optional, _ := boolValue(rule, "optionalOldSelf")
 			rootRules = append(rootRules, fmt.Sprintf("The platform also checks this rule on the whole object: %s.", text))
@@ -504,7 +728,12 @@ func (g *builder) interfaceSchema(c *converter, version apiVersion) (*yaml.Node,
 	}
 
 	fallback := fmt.Sprintf("The fields of spec of %s %s.", g.source.kind, version.name)
-	converted, err := c.convert(spec, place{path: "spec", valuePath: "interface", fallback: fallback}, rootRules...)
+	// interface comes from spec, or from the whole openAPIV3Schema when it does not describe spec.
+	source := pair(get(root, "properties"), "spec")
+	if !described {
+		source = sourcemap.Place{Key: version.schemaKey, Value: version.schema}
+	}
+	converted, err := c.convert(spec, place{path: "spec", valuePath: "interface", fallback: fallback, source: source, notes: rulePlaces}, rootRules...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -519,13 +748,16 @@ func (g *builder) interfaceSchema(c *converter, version apiVersion) (*yaml.Node,
 	}
 	var fields []field
 	for i := 0; i+1 < len(properties.Content); i += 2 {
-		fields = append(fields, field{name: properties.Content[i].Value, description: scalar(properties.Content[i+1], "description")})
+		fields = append(fields, field{name: properties.Content[i].Value, description: scalar(properties.Content[i+1], "description"), key: properties.Content[i], value: properties.Content[i+1]})
 	}
 	typeProperty := mapping("const", str(version.name), "description", str("Always "+version.name+", the API version of "+g.source.kind+"."))
+	g.record(typeProperty, versionName(version))
 	properties.Content = append([]*yaml.Node{str("type"), typeProperty}, properties.Content...)
 	converted["properties"] = properties
 
 	required := flowStrings("type")
+	g.record(required, pair(specSchema(version), "required"), versionName(version))
+	g.record(required.Content[0], versionName(version))
 	if existing := converted["required"]; existing != nil {
 		for _, item := range existing.Content {
 			required.Content = append(required.Content, item)
@@ -536,7 +768,7 @@ func (g *builder) interfaceSchema(c *converter, version apiVersion) (*yaml.Node,
 	if converted["type"] == nil {
 		converted["type"] = str("object")
 	}
-	return converted.node(), fields, nil
+	return c.node(converted, source), fields, nil
 }
 
 // rename gives the renamed top-level spec fields their name under interface, in properties,
@@ -560,27 +792,40 @@ func (g *builder) rename(c *converter, converted schema, version string) error {
 			return fmt.Errorf("%s: %s, version %s: --rename %s=%s: spec already has a field named %s", g.source.origin, g.what(), version, field, to, to)
 		}
 		g.renamed[field] = append(g.renamed[field], version)
-		properties.Content[i] = str(to)
+		// The new nodes point where the old ones did, and to the rename option. The schema of the
+		// property stays, so the renamed property points to the field under its old name.
+		renamedKey := str(to)
+		g.rec.Copy(renamedKey, properties.Content[i])
+		g.rec.AddOptions(renamedKey, "rename")
+		properties.Content[i] = renamedKey
 		property := properties.Content[i+1]
+		// The line of the key, which has the new name, belongs to the property.
+		g.rec.AddOptions(property, "rename")
 		for j := 0; j+1 < len(property.Content); j += 2 {
 			if property.Content[j].Value == "description" {
 				text := strings.TrimSpace(property.Content[j+1].Value)
 				if !strings.HasSuffix(text, ".") {
 					text += "."
 				}
-				property.Content[j+1] = str(fmt.Sprintf("%s In the %s resource, this field is spec.%s.", text, g.source.kind, field))
+				description := str(fmt.Sprintf("%s In the %s resource, this field is spec.%s.", text, g.source.kind, field))
+				g.rec.Copy(description, property.Content[j+1])
+				g.rec.AddOptions(description, "rename")
+				property.Content[j+1] = description
 			}
 		}
 		if required := converted["required"]; required != nil {
 			for j, item := range required.Content {
 				if item.Value == field {
 					required.Content[j] = str(to)
+					g.rec.Copy(required.Content[j], item)
+					g.rec.AddOptions(required.Content[j], "rename")
 				}
 			}
 		}
 		for j := range c.enums {
 			if rest, ok := strings.CutPrefix(c.enums[j].path, "interface."+field); ok && (rest == "" || rest[0] == '.' || rest[0] == '[') {
 				c.enums[j].path = "interface." + to + rest
+				c.enums[j].renamed = true
 			}
 		}
 	}
@@ -596,6 +841,17 @@ func (g *builder) kindDescription(apiDescription string) string {
 	return strings.Join(parts, " ")
 }
 
+// renamesRequired tells if a rename gave a required field of the version its name, so that the
+// text that lists the required fields also comes from the rename option.
+func (g *builder) renamesRequired(version string) bool {
+	for _, rename := range g.renames {
+		if slices.Contains(g.renamed[rename.Field], version) && slices.Contains(g.required[version], rename.To) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *builder) interfaceTypeDescription(version string) string {
 	text := fmt.Sprintf("Version %s of %s (%s/%s). The fields under interface are the fields of spec of this version.", version, g.source.kind, g.source.group, version)
 	if required := g.required[version]; len(required) > 0 {
@@ -606,28 +862,55 @@ func (g *builder) interfaceTypeDescription(version string) string {
 	return text
 }
 
-func (g *builder) metadataDescription() string {
+// descriptionLine is one line of a description, and where it came from in the input or the options.
+type descriptionLine struct {
+	text    string
+	places  []sourcemap.Place
+	options []string
+}
+
+// metadataDescription returns the lines of metadata.description.
+func (g *builder) metadataDescription() []descriptionLine {
 	var versions []string
+	var versionNames []sourcemap.Place
 	for _, version := range g.source.versions {
 		versions = append(versions, version.name)
+		versionNames = append(versionNames, versionName(version))
 	}
-	lines := []string{
-		fmt.Sprintf("Generated from the %s %s. Do not edit this file: change the %s and generate it again.", g.source.from, g.source.name, strings.SplitN(g.source.from, " ", 2)[1]),
-		"",
-		fmt.Sprintf("The platform offers %s (API group %s). Add a Condition of kind %s when your workload needs one.", g.source.kind, g.source.group, g.kindName),
-		"",
-		"To fill a Condition:",
-		"",
-		fmt.Sprintf("- Set kind to %s.", g.kindName),
-		fmt.Sprintf("- Set interface.type to the API version you want: %s.", joinWords(versions)),
-		"- Put the fields of spec of that version under interface, with the same names.",
+	api := []sourcemap.Place{g.groupPlace(), g.kindPlace()}
+	kindLine := descriptionLine{text: fmt.Sprintf("- Set kind to %s.", g.kindName), places: api}
+	var kindOption []string // the Kind option, when the kind name came from it
+	if g.kindOption {
+		kindOption = []string{"kind"}
+		kindLine = descriptionLine{text: kindLine.text, options: kindOption}
+	}
+	lines := []descriptionLine{
+		{
+			text:   fmt.Sprintf("Generated from the %s %s. Do not edit this file: change the %s and generate it again.", g.source.from, g.source.name, strings.SplitN(g.source.from, " ", 2)[1]),
+			places: []sourcemap.Place{pair(get(g.source.root, "metadata"), "name"), pair(g.source.root, "kind")},
+		},
+		{},
+		{text: fmt.Sprintf("The platform offers %s (API group %s). Add a Condition of kind %s when your workload needs one.", g.source.kind, g.source.group, g.kindName), places: api, options: kindOption},
+		{},
+		{text: "To fill a Condition:"},
+		{},
+		kindLine,
+		{text: fmt.Sprintf("- Set interface.type to the API version you want: %s.", joinWords(versions)), places: versionNames},
+		{text: "- Put the fields of spec of that version under interface, with the same names."},
 	}
 	if len(g.renamed) > 0 {
-		lines[len(lines)-1] = "- Put the fields of spec of that version under interface, with the same names, except for the fields that have another name below."
+		lines[len(lines)-1].text = "- Put the fields of spec of that version under interface, with the same names, except for the fields that have another name below."
 	}
 	for _, version := range g.source.versions {
 		if required := g.required[version.name]; len(required) > 0 {
-			lines = append(lines, fmt.Sprintf("- For %s, these fields are required: %s.", version.name, strings.Join(required, ", ")))
+			line := descriptionLine{
+				text:   fmt.Sprintf("- For %s, these fields are required: %s.", version.name, strings.Join(required, ", ")),
+				places: []sourcemap.Place{pair(specSchema(version), "required")},
+			}
+			if g.renamesRequired(version.name) {
+				line.options = []string{"rename"}
+			}
+			lines = append(lines, line)
 		}
 	}
 	for _, rename := range g.renames {
@@ -642,10 +925,16 @@ func (g *builder) metadataDescription() string {
 		if rename.Field == "type" {
 			line += ", because interface.type holds the API version"
 		}
-		lines = append(lines, "- "+line+".")
+		var fields []sourcemap.Place
+		for _, version := range g.source.versions {
+			if slices.Contains(in, version.name) {
+				fields = append(fields, specProperty(version, rename.Field))
+			}
+		}
+		lines = append(lines, descriptionLine{text: "- " + line + ".", places: fields, options: []string{"rename"}})
 	}
-	lines = append(lines, "- Leave a field out to let the platform decide. Kubernetes then uses the default of the field, if it has one. Do not copy a default into the Condition.")
-	return strings.Join(lines, "\n")
+	lines = append(lines, descriptionLine{text: "- Leave a field out to let the platform decide. Kubernetes then uses the default of the field, if it has one. Do not copy a default into the Condition."})
+	return lines
 }
 
 // mapping makes a mapping node from key and value pairs, in order.

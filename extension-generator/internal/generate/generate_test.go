@@ -210,6 +210,35 @@ func TestOptions(t *testing.T) {
 }
 
 // TestAdapterScope checks the scope in adapter.yaml: a Crossplane v2 XRD without spec.scope is Namespaced.
+// TestStarterType checks which interface type a new Condition starts with: the storage version
+// (referenceable in an XRD), else the newest served version that is not deprecated, else the
+// first.
+func TestStarterType(t *testing.T) {
+	version := func(name, extra string) string {
+		return "    - name: " + name + "\n      served: true\n" + extra + "      schema: {openAPIV3Schema: {type: object}}\n"
+	}
+	crd := "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: things.example.com}\n" +
+		"spec:\n  group: example.com\n  names: {kind: Thing, plural: things}\n  scope: Namespaced\n  versions:\n"
+	xrd := "apiVersion: apiextensions.crossplane.io/v2\nkind: CompositeResourceDefinition\nmetadata: {name: things.example.com}\n" +
+		"spec:\n  group: example.com\n  names: {kind: Thing, plural: things}\n  versions:\n"
+	for _, c := range []struct{ name, input, want string }{
+		{"storage version", crd + version("v1alpha1", "      deprecated: true\n") + version("v1beta1", "      storage: true\n") + version("v1", ""), "v1beta1"},
+		{"referenceable version", xrd + version("v1alpha1", "      referenceable: true\n") + version("v1beta1", "      referenceable: false\n"), "v1alpha1"},
+		{"storage is ignored in an XRD", xrd + version("v1", "      storage: true\n") + version("v2", ""), "v2"},
+		{"newest not deprecated", crd + version("v1alpha1", "") + version("v2beta1", "      deprecated: true\n") + version("v1beta2", "") + version("v1beta1", ""), "v1beta2"},
+		{"all deprecated", crd + version("v1beta1", "      deprecated: true\n") + version("v1", "      deprecated: true\n"), "v1beta1"},
+	} {
+		result, err := Generate([]Input{{Name: "input.yaml", Data: []byte(c.input)}}, Options{IDPrefix: testPrefix, Version: "0.1.0"})
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if got := result.Extensions[0].StarterType; got != c.want {
+			t.Errorf("%s: starter type %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
 func TestAdapterScope(t *testing.T) {
 	xrd := `apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition

@@ -9,6 +9,9 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	k8sversion "k8s.io/apimachinery/pkg/version"
+
+	"github.com/runtimeconditions/rc-demos/extension-generator/internal/sourcemap"
 )
 
 // Source kinds the generator reads.
@@ -29,12 +32,23 @@ type source struct {
 	version  string // extension version found in the source, if any
 	scope    string // Namespaced or Cluster
 	versions []apiVersion
+
+	// The nodes below point to the lines of the input, for source links. The expander keeps the
+	// line and column of each node, so they point to what the user wrote, also through aliases.
+	text         *sourcemap.Text // the input text, set only when source links are asked for
+	root         *yaml.Node      // the document
+	spec         *yaml.Node      // spec of the CRD or XRD: spec.api.spec of a Promise
+	versionLabel sourcemap.Place // the kratix.io/promise-version label, when the version came from it
 }
 
 // apiVersion is one served version of the API and its openAPIV3Schema.
 type apiVersion struct {
-	name   string
-	schema *yaml.Node // the openAPIV3Schema mapping, or nil
+	name       string
+	schema     *yaml.Node // the openAPIV3Schema mapping, or nil
+	storage    bool       // storage, or referenceable in a Crossplane XRD
+	deprecated bool
+	node       *yaml.Node // the item of spec.versions
+	schemaKey  *yaml.Node // the key openAPIV3Schema
 }
 
 var semverPattern = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$`)
@@ -78,6 +92,7 @@ func readSources(origin string, data []byte) ([]source, []string, error) {
 			return nil, nil, err
 		}
 		skipped = append(skipped, notes...)
+		found.root = root
 		sources = append(sources, found)
 	}
 	if len(sources) == 0 {
@@ -154,6 +169,7 @@ func readPromise(where, name string, root *yaml.Node) (source, []string, error) 
 	}
 	if label := scalar(get(get(root, "metadata"), "labels"), "kratix.io/promise-version"); label != "" {
 		found.version = strings.TrimPrefix(label, "v")
+		found.versionLabel = pair(get(get(root, "metadata"), "labels"), "kratix.io/promise-version")
 		if !semverPattern.MatchString(found.version) {
 			return source{}, nil, fmt.Errorf("%s: Promise %s: label kratix.io/promise-version %q is not a semantic version such as v0.1.0; set --version", where, name, label)
 		}
@@ -184,6 +200,7 @@ func readXRD(where, name string, root *yaml.Node) (source, []string, error) {
 
 // readAPI reads the group, kind and served versions of a CRD or XRD spec.
 func readAPI(where string, found *source, spec *yaml.Node) ([]string, error) {
+	found.spec = spec
 	found.group = scalar(spec, "group")
 	found.kind = scalar(get(spec, "names"), "kind")
 	if found.group == "" || found.kind == "" {
@@ -222,16 +239,44 @@ func readAPI(where string, found *source, spec *yaml.Node) ([]string, error) {
 				return nil, fmt.Errorf("%s: %s %s lists version %s twice", where, found.from, found.name, name)
 			}
 		}
-		schema := get(get(version, "schema"), "openAPIV3Schema")
+		schemaPlace := pair(get(version, "schema"), "openAPIV3Schema")
+		schema := schemaPlace.Value
 		if schema == nil || schema.Kind != yaml.MappingNode {
 			return nil, fmt.Errorf("%s: %s %s, version %s: there is no schema.openAPIV3Schema, so the tool cannot tell which fields the API takes", where, found.from, found.name, name)
 		}
-		found.versions = append(found.versions, apiVersion{name: name, schema: schema})
+		// These only choose the interface type of a starter Condition, so a value that is not a
+		// boolean counts as false.
+		storageKey := "storage"
+		if found.from == sourceXRD {
+			// Crossplane stores the referenceable version.
+			storageKey = "referenceable"
+		}
+		storage, _ := boolValue(version, storageKey)
+		deprecated, _ := boolValue(version, "deprecated")
+		found.versions = append(found.versions, apiVersion{name: name, schema: schema, storage: storage, deprecated: deprecated, node: version, schemaKey: schemaPlace.Key})
 	}
 	if len(found.versions) == 0 {
 		return nil, fmt.Errorf("%s: %s %s has no served version", where, found.from, found.name)
 	}
 	return notes, nil
+}
+
+// starterVersion returns the version that a new Condition should use: the storage version, else
+// the newest served version that is not deprecated, else the first one.
+func (s source) starterVersion() string {
+	newest := ""
+	for _, version := range s.versions {
+		if version.storage {
+			return version.name
+		}
+		if !version.deprecated && (newest == "" || k8sversion.CompareKubeAwareVersionStrings(version.name, newest) > 0) {
+			newest = version.name
+		}
+	}
+	if newest == "" && len(s.versions) > 0 {
+		return s.versions[0].name
+	}
+	return newest
 }
 
 var dns1123Subdomain = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
@@ -343,6 +388,20 @@ func get(node *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+// pair returns the place of key and its value in a mapping node, for source links. It is empty
+// when the key is not there.
+func pair(node *yaml.Node, key string) sourcemap.Place {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return sourcemap.Place{}
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return sourcemap.Place{Key: node.Content[i], Value: node.Content[i+1]}
+		}
+	}
+	return sourcemap.Place{}
 }
 
 // scalar returns the scalar value of key in a mapping node, or "".

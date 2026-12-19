@@ -251,7 +251,7 @@ var outputCases = []outputCase{
 			},
 			adapter: wantAdapter{"crossplane-xrd", "apps.example.com", "WebService", "Namespaced", []string{"v1alpha1"}, nil},
 		}},
-		warnings: []string{"Crossplane XRD webservices.apps.example.com, version v1alpha1: spec.ports: x-kubernetes-list-type map with keys name cannot be checked by JSON Schema; the description says it"},
+		warnings: []string{"Crossplane XRD webservices.apps.example.com, version v1alpha1: spec.ports: x-kubernetes-list-type map with keys name cannot be checked by JSON Schema; the description says it, and extension-adapter checks it"},
 	},
 	{
 		name: "kubernetes-rules-xrd", inputs: []string{"testdata/inputs/kubernetes-rules-xrd.yaml"}, version: "1.2.3",

@@ -83,3 +83,58 @@ jobs:
             echo "A test was skipped. rc or the extensions checkout is missing."
             exit 1
           fi
+
+  # The browser build: the slim WebAssembly bundle from wasm/build.sh, its Go tests and its Node
+  # tests. The bundle is kept as a workflow artifact only; nothing is published.
+  browser-bundle:
+    name: Browser bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # build.sh takes the module version from git describe, which needs the tags.
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: extension-generator/go.mod
+          cache-dependency-path: extension-generator/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Vet the WebAssembly build
+        working-directory: extension-generator
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: go vet -tags slim ./wasm
+      # Vet every package with slim. Only these tests make sense with slim: the others check the
+      # Kubernetes API server checks, which the slim build leaves out on purpose.
+      - name: Test the slim build
+        working-directory: extension-generator
+        run: |
+          go vet -tags slim ./...
+          go test -tags slim ./internal/kube ./internal/playground ./internal/sourcemap
+          go test -tags slim -run 'TestLoadCatalogFS|TestSlim|TestUsage|SourceLinks|AdaptLinks|ProblemPlaces|FieldSteps' ./internal/adapt ./internal/generate ./cmd/extension-adapter
+      - name: Build the bundle
+        working-directory: extension-generator
+        run: wasm/build.sh "$RUNNER_TEMP/extension-playground"
+      - name: Test the bundle
+        working-directory: extension-generator
+        env:
+          RC_PLAYGROUND_BUNDLE: ${{ runner.temp }}/extension-playground
+        run: node --test wasm/test/*.test.mjs
+      - name: Print the bundle sizes
+        working-directory: ${{ runner.temp }}/extension-playground
+        run: |
+          printf '%-28s %12s %12s\n' file bytes gzip
+          for file in *; do
+            printf '%-28s %12d %12d\n' "$file" "$(stat -c %s "$file")" "$(gzip -9 -c "$file" | wc -c)"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-playground
+          path: ${{ runner.temp }}/extension-playground/
+          retention-days: 7
+          if-no-files-found: error

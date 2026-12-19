@@ -443,10 +443,10 @@ With `--apply`, the exit codes are:
 | the Profile's `extensions` | when the Condition has no `extension`, the adapter uses the extension of this kind that the Profile lists. The catalog may have more than one version of the kind. If the Profile lists none of them, or more than one, it is an error. `rc` also needs the extension of each kind in the list. |
 | `interface.type`, such as `v1alpha1` | `apiVersion: <group>/<interface.type>`, such as `crossplane.demoteam.io/v1alpha1`. It must be one of the served versions. |
 | the other `interface` fields | `spec`, with the same names, values and order. A field that `adapter.yaml` lists under `renames` for the version in `interface.type` gets its name under `spec` back, such as `networkType` to `type`. |
-| the whole Condition | checked against the JSON Schema of the extension for that interface type, as `rc` does. Any problem is an error. |
+| the whole Condition | checked against the JSON Schema of the extension for that interface type, as `rc` does, and for formats as Kubernetes checks them. Any problem is an error. |
 | the written resource | checked as the Kubernetes API server checks it; see [How the adapter checks a resource](#how-the-adapter-checks-a-resource). Any problem is an error. |
 | (from `adapter.yaml`) | `kind`, such as `RedisCache`, exactly as the Promise, XRD or CRD names it |
-| Profile `metadata.name` and Condition `name` | `metadata.name`: `<profile name>-<condition name>` in lower case. Each character other than `a-z`, `0-9` and `-` becomes `-`, repeated `-` become one, and `-` at the ends goes away. A Condition without a name uses the resource kind instead. The name may have at most 63 characters, because Crossplane puts it into label values. Two Conditions that give the same name are an error. |
+| Profile `metadata.name` and Condition `name` | `metadata.name`: `<profile name>-<condition name>` in lower case. Each character other than `a-z`, `0-9` and `-` becomes `-`, repeated `-` become one, and `-` at the ends goes away. A Condition without a name uses the resource kind instead. The name may have at most 63 characters, because the name is used in label values. Two Conditions that give the same name are an error. |
 | Profile name, Condition name, extension id | the annotations `runtimeconditions.io/profile`, `runtimeconditions.io/condition` and `runtimeconditions.io/extension`. For a Condition without a name, `runtimeconditions.io/condition` is `conditions[<index>]`, such as `conditions[0]` for the first Condition. The list on stdout uses the same text. |
 | `optional: true` | the annotation `runtimeconditions.io/optional: "true"`. See [Optional Conditions](#optional-conditions). `optional` must be `true` or `false`. |
 | `configuration` and other Condition fields | not used |
@@ -463,9 +463,11 @@ the tool could not check, such as a CEL rule with `oldSelf`. A note is not an er
 
 The adapter checks each Condition twice:
 
-1. It checks the Condition against the JSON Schema of the extension, as `rc` does. These
-   messages are easy to read, so this check comes first. If it finds a problem, the adapter
-   stops here.
+1. It checks the Condition against the JSON Schema of the extension, as `rc` does. It also
+   checks each `format` as Kubernetes does (with `k8s.io/kube-openapi`), which `rc` does not.
+   These messages are easy to read and name the fields of the Condition, so this check comes
+   first. If it finds a problem, the adapter goes on with the next Condition, but makes no
+   resource for this one.
 2. It makes the resource and checks it with the code of the Kubernetes API server
    (`k8s.io/apiextensions-apiserver`), against the schema in `kubernetes-schema.yaml`. It takes
    the same steps as the API server when a resource is created: it fills in defaults, then
@@ -476,6 +478,11 @@ The adapter checks each Condition twice:
    the `metadata` of an embedded object (`x-kubernetes-embedded-resource: true`): it can hold
    only the fields of Kubernetes metadata, such as `name` and `labels`, even though the
    extension lets any field through there.
+
+The messages of the second check name the fields of the Condition, such as
+`interface.retention` for `spec.retention`, with the renames of `adapter.yaml` undone. The
+adapter checks every Condition before it stops, so one run reports the problems of all of
+them.
 
 The second check works on a copy of the resource. The written resource never gets a default:
 Kubernetes fills in defaults itself when the resource is applied.
@@ -489,7 +496,7 @@ it does not check these rules either. For each Condition with such a rule, it pr
 stderr, such as:
 
 ```console
-note: condition queue: did not check the rule "self == oldSelf" on spec.region of Queue v1beta1: it uses oldSelf, so Kubernetes checks it only when the resource changes, not when it is created
+note: condition queue: did not check the rule "region cannot change" (self == oldSelf) on spec.region of Queue v1beta1: it uses oldSelf, so Kubernetes checks it only when the resource changes, not when it is created
 ```
 
 A rule with `optionalOldSelf: true` is checked, because Kubernetes checks it when a resource is
@@ -723,6 +730,133 @@ in about a minute.
 - It does not write defaults into the resource. Kubernetes does that when the resource is
   applied.
 
+## Browser build
+
+Both tools can also run in a web browser, as one WebAssembly module, for a playground page. The
+code is the same; only the input and output are text in memory instead of files.
+
+### What the browser build leaves out
+
+The browser build uses the Go build tag `slim`. With it, the package `internal/kube` has the same
+API but leaves out the code of the Kubernetes API server, which would make the module about ten
+times bigger. So the browser build:
+
+- still checks each Condition against the JSON Schema of its extension: types, enum values,
+  required fields, lengths, bounds, patterns, formats and unknown fields
+- checks each resource for formats (`format`) and for items with the same keys in lists of type
+  map (`x-kubernetes-list-map-keys`) and set, after it fills in defaults, with the same results
+  and messages as the Kubernetes API server. It does this with small code of its own in
+  `internal/kube/checks.go`. The tests of the normal build compare that code with the
+  Kubernetes code, and a test that runs in both builds checks that they reject the same values.
+  It does not check a format inside `anyOf`, `oneOf` or `not` there, but the first check, against
+  the JSON Schema of the extension, has already checked every format as Kubernetes does.
+- does not run the other checks that only the Kubernetes API server does: CEL rules
+  (`x-kubernetes-validations`), the metadata of embedded objects, and the Kubernetes rules for
+  the schema itself when an extension is generated
+- says so: the module lists these checks in `skippedChecks`, the adapter adds a note for each
+  CEL rule that it did not check, and the generator warnings do not claim that this build
+  checks a CEL rule. A note shows the `message` of the rule first, if it has one, and then the
+  rule itself, such as
+  `did not check the rule "instances must be an odd number" (self.instances % 2 == 1)`
+
+The list comes from `kube.SkippedChecks()`. It is kept by hand in `internal/kube/api.go`: when
+`internal/kube/kube.go` gets a new check that the slim build leaves out, add it there too. The
+generated files are the same as the files that `extension-generator` writes.
+
+### Build and test the bundle
+
+`wasm/build.sh` builds the bundle into one flat folder, with Go only. The folder must be new or
+empty, so that no file of an earlier build stays in it:
+
+```sh
+wasm/build.sh /tmp/extension-playground
+```
+
+The folder gets `extension-playground.wasm`, `wasm_exec.js` from the same Go version,
+`playground.js`, `worker.js`, a `README.md`, `examples.json` and the two example inputs. The
+examples are copied from [`kratix/manifests/promises/redis.yaml`](../kratix/manifests/promises/redis.yaml)
+and [`crossplane/manifests/platform/xrd-redis-cache.yaml`](../crossplane/manifests/platform/xrd-redis-cache.yaml)
+when the bundle is built. The XRD has no version label, so its example uses `--version 0.1.0`,
+as in the examples above. The module version comes from `git describe --always --dirty`.
+
+The module is about 8.3 MB, or about 2.2 MB with gzip.
+
+Tests:
+
+```sh
+# Go checks and tests of the slim build
+go vet -tags slim ./...
+go test -tags slim ./internal/kube ./internal/playground
+go test -tags slim -run 'TestLoadCatalogFS|TestSlim|TestUsage' ./internal/adapt ./internal/generate ./cmd/extension-adapter
+
+# Node tests of the built bundle (no npm packages needed)
+RC_PLAYGROUND_BUNDLE=/tmp/extension-playground node --test wasm/test/*.test.mjs
+```
+
+Only some tests of `internal/adapt`, `internal/generate` and `cmd/extension-adapter` run with
+`slim`: the others check the Kubernetes API server checks, which the slim build leaves out on
+purpose. `internal/playground` holds the code of the browser build that does not need a browser,
+including the starter Profile, so its tests run in both builds. They also check that `adapt`
+accepts the starter Profile of every input with any one optional field uncommented, and that
+both builds reject a bad format and two items with the same key in a list of type map. In
+`internal/kube`, `checks_shared_test.go` runs in both builds and expects the same messages from
+both, and `checks_test.go` compares the code of the slim build for defaults, formats and lists
+with the Kubernetes code, in the normal build. The Node tests load the module
+in the test process, and also through `playground.js` and `worker.js` with a stand-in for the
+browser worker. They need no browser.
+
+### JavaScript API
+
+`playground.js` is an ES module. It finds the other files of the bundle next to itself, so the
+bundle works from any address, also from another origin. From another origin, the server must
+send CORS headers (`Access-Control-Allow-Origin`) for the bundle files, because the page and the
+worker fetch them, and a Content Security Policy of the page must allow `blob:` workers, because
+`playground.js` then starts the worker from a `blob:` URL.
+
+```js
+import { createWorkerPlayground } from "<bundle address>/playground.js";
+
+const playground = createWorkerPlayground();
+const { version, skippedChecks } = await playground.ready;
+const [example] = await playground.examples();
+const generated = await playground.generate([{ name: example.file, data: example.data }], example.options);
+const adapted = await playground.adapt(generated.extensions[0].starterProfile, generated.files, { namespace: "demo" });
+```
+
+- `ready` resolves with `{version, skippedChecks}`.
+- `generate(inputs, options)`: `inputs` is `[{name, data}]`; `options` is
+  `{idPrefix, kind?, version?, renames?}`, the same as the generator flags. It resolves with
+  `{extensions, files, warnings}`. `files` maps each path that the generator writes below
+  `--out` to its text. Each extension is `{id, kind, version, interfaceTypes, files,
+  starterProfile}`. `starterProfile` is a small Profile with one Condition of that kind, with
+  the required fields filled in, that `adapt` accepts as it is. Its interface type is the
+  storage version of the API (for a Crossplane XRD, the referenceable version). If no served
+  version is the storage version, it is the newest served version that is not deprecated, and
+  else the first one. When the kind has more interface types, a comment at the top lists them. The
+  optional fields under `interface` are comments, at most eight, each with an example value and
+  a short hint, such as
+  `# size: medium  # one of small, medium, large; the platform's default is small`. Remove the
+  `# ` in front of one line to add that field; `adapt` accepts the Profile with any one of them,
+  with the checks that the same build runs. The browser build runs no CEL rules
+  (`x-kubernetes-validations`), so it leaves out a field that has its own rules. A rule that
+  compares two fields, such as `minReplicas <= maxReplicas`, can still reject a value on a real
+  cluster.
+  The example value is never the platform's default, because a Condition should leave a default
+  out.
+- `adapt(profile, files, options)`: `files` is what `generate` returned, `options` is
+  `{namespace?}`. It resolves with `{resources, written, skipped, notes}`, where `resources` is
+  the YAML of the platform resources and each item of `written` is
+  `{condition, apiVersion, kind, name}`.
+- `examples()` resolves with `[{id, title, file, data, options}]`.
+- `terminate()` stops the worker.
+
+A problem with the input comes back as `{error}`; the calls never throw for it. Messages name
+the options as the playground page does, such as Version instead of `--version`. They reject only
+when the worker cannot run the call, such as after `terminate()`. The module also registers the
+global object `runtimeConditionsExtensionPlayground`, with `version`, `skippedChecks` and
+synchronous `generate` and `adapt` functions that take the same arguments. See
+[`wasm/README.md`](wasm/README.md), which is also the README of the bundle.
+
 ## Tests
 
 ```sh
@@ -859,6 +993,9 @@ Promises, the Crossplane XRDs, the `rc` install script or the workflow itself. I
   catalog rules run
 - fails if `gofmt -l .` lists a file, then runs `go vet ./...` and `go test -v ./...`
 - fails if any test was skipped, so a missing `rc` or extensions checkout cannot hide a test
+- in a second job, runs `go vet` and the Go tests with `slim`, builds the browser bundle with
+  `wasm/build.sh`, runs the Node tests on it, prints the file sizes and keeps the bundle as a
+  workflow artifact for 7 days. It does not publish the bundle anywhere.
 
 It does not need a Kubernetes cluster: the Kubernetes checks run in the test process, and the
 apply tests use a fake client.
@@ -887,7 +1024,7 @@ value. The differences found with the fixtures are fixed now, or listed below.
 - `format` is not checked by `rc`. For example, Kubernetes checks `format: byte`, but `rc`
   takes any text. Also, `format: duration` means a Go duration such as `5m0s` in Kubernetes,
   but an ISO 8601 duration such as `PT5M` in JSON Schema. `extension-adapter` checks `format`
-  as Kubernetes does.
+  as Kubernetes does, also in the browser build.
 - A `pattern` is a Go regular expression in Kubernetes and in `rc`. A pattern such as
   `(?i)^abc$` works there, but other JSON Schema tools may not read it.
 - Crossplane v1 XRDs (`apiextensions.crossplane.io/v1`) and claims (`scope: LegacyCluster`).
